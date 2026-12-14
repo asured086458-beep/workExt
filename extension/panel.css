@@ -56,19 +56,25 @@ input, select, textarea { display: block; margin-top: 5px; width: 100%; min-widt
 textarea { resize: vertical }
 input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0 }
 :focus-visible { outline: 2px solid #289c89; outline-offset: 2px }
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
 .meta { justify-content: space-between; margin-bottom: 9px; color: var(--accent); font-size: 13px }
 summary { cursor: pointer; font-size: 12px }
 pre { white-space: pre-wrap; max-height: 240px; overflow: auto; font: 12px/1.55 monospace; margin-top: 8px }
 #empty { text-align: center; margin: 18vh auto; max-width: 280px }
 #empty svg { width: 76px; margin-bottom: 15px }
 #result { margin-top: 12px }
+#aiTools .row { margin-top: 10px }
+#aiTools .row button { flex: 1; padding: 9px 5px; font-size: 13px }
+#insight { padding: 12px; border-radius: 10px; margin-top: 12px }
+#insight h3 { margin-top: 10px }
 .recommend { background: #e3f4ec; border-color: #c5e6d6; color: var(--accent) }
 .recommend h3 { font-size: 12px }
 .recommend strong { display: block; font-size: 17px }
 #destination { font-size: 13px; font-weight: 550 }
 #analysis, #reason { font-size: 14px; color: #334d45 }
-footer { width: 100%; max-width: 580px; margin: 0 auto; padding: 10px 16px 14px; border-top: 1px solid var(--line); background: white }
+#apply { margin-top: 16px }
+#review { margin-top: 14px; padding: 12px; border-radius: 9px; background: #f1f7f4 }
+#review h3 { font-size: 13px; color: var(--accent) }
 [role=status]:not(:empty) { padding: 9px 12px; background: #e1efea; color: var(--accent); border-radius: 8px; margin: 10px 0 }
 [role=status].warn:not(:empty) { background: #fff0dd; color: #874010 }
 @media (max-width: 330px) {

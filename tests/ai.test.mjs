@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { configuration, origins, messagesFor, decision, dueDate } from "../extension/ai.js";
+import { analysisKey, workflowKey } from "../extension/analysis-cache.js";
 
 const params = { jira: "http://192.168.2.70:8080/", endpoint: "https://service.example/v1/", model: "model", key: "test" };
 test("兼容接口路径和精确站点权限", () => {
@@ -32,4 +33,29 @@ test("建议日期按本地时间跳过周末", () => {
   assert.equal(dueDate(2, friday), "2026-12-15");
   assert.equal(dueDate(0, friday), "2026-12-11");
   assert.equal(dueDate(null), "");
+});
+
+test("同一问题流转后复用分析，标题、描述、项目或模型变化时隔离", async () => {
+  const config = { ...params, project: { id: "one", path: "src" } };
+  const issue = { key: "TEST-1", summary: "摘要", description: "描述", state: "定位", transitions: [{ id: "1" }] };
+  const moved = { ...issue, state: "回归", transitions: [{ id: "2" }] };
+  const key = await analysisKey(config, issue);
+  assert.equal(await analysisKey(config, moved), key);
+  assert.notEqual(workflowKey(issue), workflowKey(moved));
+  for (const change of [{ key: "TEST-2" }, { summary: "新标题" }, { description: "新描述" }]) {
+    assert.notEqual(await analysisKey(config, { ...issue, ...change }), key);
+  }
+  for (const change of [{ model: "new" }, { project: { id: "two", path: "src" } }, { project: { id: "one", path: "test" } }]) {
+    assert.notEqual(await analysisKey({ ...config, ...change }, issue), key);
+  }
+});
+
+test("批量草稿只接受当前可用流程，过滤非法字段", () => {
+  const result = decision(JSON.stringify({
+    analysis: "原因", id: "1", comment: "定位",
+    drafts: [{ id: "2", days: 100, report: "无", comment: "回归" }, { id: "3", comment: "忽略" }]
+  }), [{ id: "1" }, { id: "2" }]);
+  assert.deepEqual(result.drafts.map(d => d.comment), ["定位", "回归"]);
+  assert.equal(result.drafts[1].days, null);
+  assert.equal(result.drafts[1].report, "");
 });

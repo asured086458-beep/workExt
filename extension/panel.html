@@ -11,7 +11,7 @@
   <header>
     <svg class="brand" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#115d55"/><path d="m7 16 6 6 11-12" stroke="#b8f6d2" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <h1>Jira 择流</h1>
-    <span id="mode">AI 助手</span>
+    <span id="mode">手动分析</span>
     <button id="refresh" class="icon" title="重新读取当前问题" aria-label="重新读取当前问题">
       <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>
     </button>
@@ -42,14 +42,12 @@
         <div id="projectOptions" hidden>
           <label>检索子路径<input id="projectPath" placeholder="例如 module_launcher/src，留空检索整个项目" autocomplete="off"></label>
           <p>分析时会将匹配的源码片段、相对路径及行号发送给所填 AI 服务。仅选择允许共享的项目。</p>
-          <label class="toggle"><input id="autoCode" type="checkbox">允许自动分析时发送源码</label>
-          <small>关闭时，已配置项目的问题需预览后手动点击分析。</small>
         </div>
         <p id="projectNotice" role="status"></p>
       </section>
       <section>
-        <label class="toggle"><input id="auto" type="checkbox">切换问题时自动分析</label>
-        <p>侧栏打开时生效。分析会把标题、描述、状态、优先级、类型、解决结果及流程选项发给所填 AI 服务。请先确认公司允许共享这些内容。</p>
+        <h3>手动 AI 分析</h3>
+        <p>仅在选择 Analysis And Modify 并点击「AI 分析」时发送工单信息及匹配的源码。切换问题和流程不会发起分析。</p>
       </section>
       <button class="primary" type="submit">保存并授权</button>
       <div class="row">
@@ -77,33 +75,34 @@
         <section>
           <div class="row meta"><strong id="issueKey"></strong><span id="status"></span></div>
           <h2 id="summary"></h2>
-          <div id="sources" hidden>
-            <strong id="projectName"></strong>
-            <p id="sourceStatus" role="status"></p>
-            <button id="reauthorize" type="button" hidden>重新授权读取项目</button>
-            <div id="snippets"></div>
-          </div>
-          <details><summary>查看发送给 AI 的内容</summary><pre id="preview"></pre></details>
         </section>
-        <button id="analyze" class="primary">
-          <svg viewBox="0 0 24 24"><path d="M10 3q0 9-8 9 8 0 8 9 0-9 8-9-8 0-8-9ZM19 2v6m-3-3h6"/></svg>
-          <span id="analyzeLabel">分析当前问题</span>
-        </button>
         <p id="notice" role="status"></p>
         <div id="result" hidden>
-          <section class="recommend">
-            <h3>建议流程</h3>
-            <strong id="suggestion"></strong>
-            <span id="destination"></span>
-            <p id="reason"></p>
-          </section>
           <section>
-            <h3>问题分析</h3>
-            <p id="analysis"></p>
-          </section>
-          <section>
-            <h3>流转草稿</h3>
+            <h3>填写 Jira 流程</h3>
             <label>目标流程<select id="action"></select></label>
+            <div id="aiTools" hidden>
+              <small id="aiHint"></small>
+              <div class="row">
+                <button id="prepare" type="button">预览发送内容</button>
+                <button id="analyze" type="button" class="primary">AI 分析</button>
+              </div>
+              <p id="aiStatus" role="status"></p>
+              <div id="sources" hidden>
+                <strong id="projectName"></strong>
+                <p id="sourceStatus" role="status"></p>
+                <button id="reauthorize" type="button" hidden>重新授权读取项目</button>
+                <div id="snippets"></div>
+              </div>
+              <details hidden><summary>查看发送给 AI 的内容</summary><pre id="preview"></pre></details>
+              <div class="recommend" id="insight" hidden>
+                <strong id="suggestion"></strong>
+                <span id="destination"></span>
+                <p id="reason"></p>
+                <h3>问题分析</h3>
+                <p id="analysis"></p>
+              </div>
+            </div>
             <div id="draft">
               <div class="grid">
                 <label>优先级<input id="priority" placeholder="保持原值"></label>
@@ -114,17 +113,20 @@
                 <label>特性<input id="parent" placeholder="保持原值"></label>
                 <label>子特性<input id="child" placeholder="保持原值"></label>
               </div>
+              <div id="review" hidden>
+                <h3>Modify Review 必填项</h3>
+                <div id="reviewFields"></div>
+                <small>优先保留 Jira 已填内容。侧栏中改选并成功填写的选项会按项目记住。请核对波及范围「无」，并补上实际合入和自验记录。</small>
+              </div>
               <label>备注<textarea id="comment" rows="5" placeholder="留空则跳过"></textarea></label>
-              <small>保留处理人、已有日期和备注。下拉选项按文字匹配，请在 Jira 中核对并提交。</small>
+              <button type="button" id="apply" class="primary">按草稿选择流程并填写 Jira</button>
+              <p id="feedback" role="status"></p>
+              <small>保留处理人、已有日期和备注。填写后请在 Jira 弹窗中核对并提交。</small>
             </div>
           </section>
         </div>
       </div>
     </div>
   </main>
-  <footer hidden>
-    <p id="feedback" role="status"></p>
-    <button id="apply" class="primary">打开流程并预填</button>
-  </footer>
 </body>
 </html>

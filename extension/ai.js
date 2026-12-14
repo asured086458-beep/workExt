@@ -1,4 +1,4 @@
-export function configuration({ jira, endpoint, model, key, auto }) {
+export function configuration({ jira, endpoint, model, key }) {
   const site = new URL(jira.trim());
   const api = new URL(endpoint.trim());
   for (const url of [site, api]) {
@@ -16,7 +16,7 @@ export function configuration({ jira, endpoint, model, key, auto }) {
   }
   return {
     jira: site.href.replace(/\/+$/, ""), endpoint: api.href, model: model.trim(),
-    key: key.trim(), auto: Boolean(auto)
+    key: key.trim()
   };
 }
 
@@ -61,7 +61,10 @@ export function messagesFor(issue, snippets = []) {
         "待定位的缺陷优先 Analysis And Modify，已修复待验证才选 Regression Test，需补资料可考虑 Back，需变更决策才选 CCB Review。遵循实际选项含义。",
         "只输出一个 JSON 对象，格式为",
         '{"id":"字符串","analysis":"现象与可能原因，区分推测和事实","reason":"流转理由或待补信息","priority":"优先级原文","days":2,"report":"是","feature":["一级原文","二级原文"],"comment":"给处理人的排查建议与验证步骤"}。',
-        "priority 和 feature 只使用该流程提供的选项，不确定就留空。days 为建议解决所需工作日整数 0 到 30，无法估计填 null。",
+        "同一工单的各个流程共享 analysis。将随状态变化的流转判断只写在 reason 中，analysis 只写问题和代码分析。",
+        '在同一对象内额外返回 commonComment（不依赖当前状态的核查建议）和 drafts 数组。为其余可用流程分别给出适用的草稿，格式如 [{"id":"流程 ID","priority":"","days":null,"report":"","feature":[],"comment":"该流程的核查或操作建议"}]。不要假定已修复、已验证或已执行任何操作。',
+        "每次都在顶层额外返回 review 对象，供后续 Modify Review 复用。字段均为简体中文字符串。changes 为建议修改内容，cause 为可能的技术原因，steps 为可操作的测试步骤，notes 为测试注意事项，risk 为预计引入风险（高、中、低及依据和影响），solution 为具体技术优化方案。证据不足请写明待核实。不要虚构合入分支、提交记录、自验结果或实际完成的修改。不要包含源码或内部路径。",
+        "priority 只使用该流程提供的选项。特性和子特性由插件固定优先选择 IOT 和 APP。days 为建议解决所需工作日整数 0 到 30，无法估计填 null。",
         "report 是是否需要自测报告，只用是、否或空串。不要编造进度、日期、人员或承诺。备注限 300 字，不含链接、@、标记或敏感信息。"
       ].join("\n")
     },
@@ -70,7 +73,9 @@ export function messagesFor(issue, snippets = []) {
       content: JSON.stringify({
         summary, description, status: state, priority, resolution, type,
         sourceCode: snippets.length ? snippets : undefined,
-        transitions: transitions.map(({ id, name, to, options }) => ({ id, name, to, options }))
+        transitions: transitions.map(({ id, name, to, options }) => ({
+          id, name, to, options: options && { priority: options.priority, report: options.report }
+        }))
       })
     }
   ];
@@ -87,13 +92,25 @@ export function decision(text, transitions) {
     throw new Error("AI 未返回问题分析，请重试。");
   }
   const clean = (value, limit = 100) => typeof value === "string" ? value.trim().slice(0, limit) : "";
+  const draft = item => ({
+    priority: clean(item.priority), report: ["是", "否"].includes(item.report) ? item.report : "",
+    days: Number.isInteger(item.days) && item.days >= 0 && item.days <= 30 ? item.days : null,
+    feature: Array.isArray(item.feature) ? item.feature.slice(0, 2).map(value => clean(value)) : [],
+    comment: clean(item.comment, 800)
+  });
   const id = transitions.find(item => item.id === String(raw.id))?.id || "";
+  const drafts = [];
+  for (const action of transitions) {
+    const item = Array.isArray(raw.drafts) && raw.drafts.find(d => String(d?.id) === action.id);
+    if (action.id !== id && !item) continue;
+    const { name, to } = action;
+    drafts.push({ id: action.id, name, to, ...draft(action.id === id ? raw : item) });
+  }
   return {
     id, analysis: clean(raw.analysis, 1200), reason: clean(raw.reason, 600),
-    priority: clean(raw.priority), report: ["是", "否"].includes(raw.report) ? raw.report : "",
-    days: Number.isInteger(raw.days) && raw.days >= 0 && raw.days <= 30 ? raw.days : null,
-    feature: Array.isArray(raw.feature) ? raw.feature.slice(0, 2).map(value => clean(value)) : [],
-    comment: clean(raw.comment, 800)
+    review: Object.fromEntries(["changes", "cause", "steps", "notes", "risk", "solution"]
+      .map(name => [name, clean(raw.review?.[name], 600)])),
+    commonComment: clean(raw.commonComment, 800), drafts, ...draft(raw)
   };
 }
 

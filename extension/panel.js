@@ -1,16 +1,21 @@
 import { configuration, origins, complete, decision, dueDate, messagesFor } from "./ai.js";
 import { jiraPage } from "./jira.js";
 import { projectHandle, normalizePath, openFolder, searchProject } from "./project.js";
+import { analysisKey, recallAnalysis, rememberAnalysis } from "./analysis-cache.js";
+import { children, featureDefault, isReview, labels, reviewChoice, reviewDefaults, reviewLabels, reviewText } from "./review.js";
 
 const $ = id => document.getElementById(id);
-const footer = document.querySelector("footer");
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const defaults = { jira: $("jira").value, endpoint: "", key: "", model: "", auto: false };
+const defaults = { jira: $("jira").value, endpoint: "", key: "", model: "" };
 let settings = (await chrome.storage.local.get("connection")).connection;
 let savedFolder = settings?.project ? await projectHandle(settings.project.id).catch(() => null) : null;
 let selectedFolder = savedFolder;
-let snippets = [];
+let previewMessages = null;
 let current, issue, advice, controller, signature, pending;
+let cacheKey, draftId, draftDirty = false;
+const edits = new Map();
+const reviewPreferences = (await chrome.storage.local.get("reviewPreferences")).reviewPreferences || {};
+const reviewKey = () => JSON.stringify([settings.jira, issue.key.split("-")[0]]);
 let revision = 0, polling = false, applying = false;
 
 function message(id, value = "", warn = false) {
@@ -26,18 +31,14 @@ function explain(error) {
 
 function reset() {
   revision++;
-  controller?.abort();
-  snippets = [];
-  $("sources").hidden = $("reauthorize").hidden = true;
-  $("snippets").replaceChildren();
-  $("preview").textContent = "";
+  stopAnalysis();
+  cacheKey = draftId = null;
+  draftDirty = false;
+  edits.clear();
   current = issue = advice = signature = pending = null;
-  applying = false;
-  $("action").disabled = false;
-  $("active").hidden = $("result").hidden = footer.hidden = true;
+  setApplying(false);
+  $("active").hidden = $("result").hidden = true;
   $("empty").hidden = false;
-  $("analyze").disabled = true;
-  $("analyzeLabel").textContent = "分析当前问题";
   message("notice");
   message("feedback");
 }
@@ -48,11 +49,10 @@ function showSettings(open) {
   $("home").hidden = open;
   $("setup").disabled = $("refresh").disabled = open;
   $("cancel").hidden = $("clear").hidden = !settings;
-  $("mode").textContent = settings?.auto && (!settings.project || settings.project.autoCode) ? "自动分析" : "手动分析";
   message("configNotice");
   for (const key of Object.keys(defaults)) {
     const value = (settings || defaults)[key];
-    $(key)[key === "auto" ? "checked" : "value"] = value;
+    $(key).value = value;
   }
   selectedFolder = savedFolder;
   renderFolder(settings?.project);
@@ -64,7 +64,6 @@ function renderFolder(project) {
   $("folder").textContent = selectedFolder?.name || project?.name || "未选择项目";
   $("forget").hidden = $("projectOptions").hidden = !selectedFolder && !project;
   $("projectPath").value = project?.path || "";
-  $("autoCode").checked = Boolean(project?.autoCode);
   message("projectNotice", project && !selectedFolder ? "目录授权不可用，请重新选择文件夹。" : "", true);
 }
 
@@ -79,9 +78,6 @@ $("choose").onclick = async () => {
 $("forget").onclick = () => {
   selectedFolder = null;
   renderFolder();
-};
-$("endpoint").oninput = $("projectPath").oninput = $("jira").oninput = () => {
-  $("autoCode").checked = false;
 };
 $("reauthorize").onclick = async () => {
   try {
@@ -103,7 +99,6 @@ async function removeUnused(keep = []) {
 async function configure(test) {
   if (!$("settings").reportValidity()) return;
   const values = Object.fromEntries(Object.keys(defaults).map(k => [k, $(k).value]));
-  values.auto = $("auto").checked;
   try {
     const next = configuration(values);
     const sites = origins(next);
@@ -122,7 +117,7 @@ async function configure(test) {
         await openFolder(selectedFolder, path);
         const id = selectedFolder === savedFolder ? previous.id : crypto.randomUUID();
         if (id !== previous?.id) await projectHandle(id, selectedFolder);
-        next.project = { id, name: selectedFolder.name, path, autoCode: $("autoCode").checked };
+        next.project = { id, name: selectedFolder.name, path };
       }
       await chrome.storage.local.set({ connection: next });
       settings = next;
@@ -148,7 +143,9 @@ $("clear").onclick = async () => {
   if (!confirm("清除本机保存的密钥、配置、项目引用和站点授权？")) return;
   if (settings.project) await projectHandle(settings.project.id, null);
   savedFolder = null;
-  await chrome.storage.local.remove("connection");
+  await chrome.storage.session.clear();
+  await chrome.storage.local.remove(["connection", "reviewPreferences"]);
+  for (const key of Object.keys(reviewPreferences)) delete reviewPreferences[key];
   await removeUnused();
   settings = null;
   showSettings(true);
@@ -162,7 +159,7 @@ async function activeTab() {
 
 async function run(tab, args) {
   const [injection] = await chrome.scripting.executeScript({
-    target: { tabId: tab.id }, func: jiraPage, args: [{ jira: settings.jira, ...args }]
+    target: { tabId: tab.id }, func: jiraPage, args: [{ jira: settings.jira, reviewLabels, ...args }]
   });
   const data = injection?.result;
   if (data?.error) throw new Error(data.error);
@@ -210,7 +207,6 @@ async function poll() {
     $("issueKey").textContent = identity.key;
     $("summary").textContent = identity.summary;
     $("status").textContent = identity.status;
-    $("preview").textContent = "正在读取…";
     document.querySelector("main").scrollTop = 0;
     loadIssue(token);
   } catch {
@@ -227,138 +223,326 @@ async function loadIssue(token) {
   try {
     const data = await onIssue("read");
     if (token !== revision) return;
+    const key = await analysisKey(settings, data);
+    const cached = await recallAnalysis(key, data).catch(() => null);
+    if (token !== revision) return;
     issue = data;
+    advice = cached?.advice || null;
+    cacheKey = key;
     $("status").textContent = issue.state;
-    const project = settings.project;
-    if (project) {
-      $("sources").hidden = false;
-      $("projectName").textContent = [project.name, project.path].filter(Boolean).join("/");
-      controller = new AbortController();
-      const { signal } = controller;
-      message("notice");
-      message("sourceStatus", "正在本机查找相关源码…");
-      try {
-        const root = await openFolder(savedFolder, project.path);
-        const result = await searchProject(root, project.path, issue, signal, files => {
-          if (token === revision) message("sourceStatus", "正在本机检索，已读 " + files + " 个文件…");
-        });
-        if (token !== revision) return;
-        snippets = result.snippets;
-        const note = (result.limited ? "已到检索上限。" : "") + (result.skipped ? "有文件无法读取。" : "");
-        const found = snippets.length ? "匹配 " + snippets.length + " 个代码片段" : "未匹配到源码，仅依据工单分析";
-        message("sourceStatus", "已读 " + result.files + " 个文件，" + found + "。" + note, !snippets.length || !!note);
-        for (const snippet of snippets) {
-          const item = document.createElement("details");
-          const title = document.createElement("summary");
-          const pre = document.createElement("pre");
-          title.textContent = snippet.path + ":" + snippet.startLine;
-          pre.textContent = snippet.code.split("\n").map((line, i) => (i + snippet.startLine) + "  " + line).join("\n");
-          item.append(title, pre);
-          $("snippets").append(item);
-        }
-      } catch (error) {
-        if (token !== revision) return;
-        message("sourceStatus", "项目读取失败，未发送分析请求。" + explain(error), true);
-        $("reauthorize").hidden = !savedFolder;
-        $("preview").textContent = "请检查项目路径和目录权限。";
-        return;
-      }
-    }
-    $("preview").textContent = JSON.stringify(JSON.parse(messagesFor(issue, snippets)[1].content), null, 2);
-    $("analyze").disabled = false;
-    const auto = settings.auto && (!project || project.autoCode) && !document.hidden;
-    $("analyzeLabel").textContent = snippets.length ? "结合项目代码分析" : "分析当前问题";
-    message("notice", auto ? "" : "请核对预览，点击分析会将以上内容发送至 " + new URL(settings.endpoint).host + "。");
-    if (auto) analyze();
+    const label = t => t.name + (t.to ? " → " + t.to : "");
+    $("action").replaceChildren(new Option("请选择流程", ""),
+      ...issue.transitions.map(t => new Option(label(t), t.id)));
+    $("action").value = issue.transitions.find(t => t.open)?.id || "";
+    $("result").hidden = false;
+    message("notice", !issue.transitions.length ? "未读取到可用流程。可尝试打开 Jira 流程菜单或表单后点击顶部刷新。" :
+      cached?.changed ? "流程已变化，已有分析可供草稿复用。" : "");
+    updateDraft();
   } catch (error) {
     if (token === revision) message("notice", explain(error) + " 请点击顶部刷新。", true);
   }
 }
 
-async function analyze() {
-  if (!issue || applying || $("analyze").disabled) return;
-  const token = revision;
-  $("analyze").disabled = $("result").hidden = footer.hidden = true;
-  $("analyzeLabel").textContent = "正在分析…";
-  message("notice", "正在核对复现信息和流转条件…");
+function analysisAllowed() {
+  const action = issue?.transitions.find(t => t.id === $("action").value);
+  return !!action && /^analysis\s+and\s+modify$/i.test(action.name.trim());
+}
+
+function stopAnalysis() {
+  controller?.abort();
+  controller = null;
+  previewMessages = null;
+  $("aiTools").hidden = $("sources").hidden = $("reauthorize").hidden = true;
+  $("snippets").replaceChildren();
+  $("preview").textContent = "";
+  $("preview").parentElement.hidden = true;
+  $("preview").parentElement.open = false;
+  message("aiStatus");
+  setAnalysisBusy(false);
+}
+
+function setAnalysisBusy(busy) {
+  $("prepare").disabled = $("analyze").disabled = busy || applying;
+  for (const field of $("draft").querySelectorAll("input, select, textarea, button")) field.disabled = busy || applying;
+}
+
+function showAnalysis() {
+  $("aiTools").hidden = !analysisAllowed();
+  if ($("aiTools").hidden) return;
+  const content = settings.project ? "工单及匹配的源码" : "工单信息";
+  $("aiHint").textContent = "点击 AI 分析将" + content + "发送至 " + new URL(settings.endpoint).host + "。预览仅在本机生成。";
+  $("analyze").textContent = advice ? "重新 AI 分析" : "AI 分析";
+  $("insight").hidden = !advice;
+  if (!advice) return;
+  const recommended = issue.transitions.find(t => t.id === advice.id);
+  $("suggestion").textContent = recommended ? "建议 " + recommended.name : "";
+  $("destination").textContent = recommended?.to ? "→ " + recommended.to : "";
+  $("analysis").textContent = advice.analysis;
+  $("reason").textContent = advice.reason;
+}
+
+async function prepareMessages(signal) {
+  const project = settings.project;
+  let snippets = [];
+  if (project) {
+    $("sources").hidden = false;
+    $("projectName").textContent = [project.name, project.path].filter(Boolean).join("/");
+    $("reauthorize").hidden = true;
+    $("snippets").replaceChildren();
+    message("sourceStatus", "正在本机查找相关源码…");
+    let result;
+    try {
+      const root = await openFolder(savedFolder, project.path);
+      signal.throwIfAborted();
+      result = await searchProject(root, project.path, issue, signal, files => {
+        if (!signal.aborted) message("sourceStatus", "正在本机检索，已读 " + files + " 个文件…");
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      $("reauthorize").hidden = !savedFolder;
+      message("sourceStatus", "项目读取失败，未发送分析请求。", true);
+      throw error;
+    }
+    signal.throwIfAborted();
+    snippets = result.snippets;
+    const note = (result.limited ? "已到检索上限。" : "") + (result.skipped ? "有文件无法读取。" : "");
+    const found = snippets.length ? "匹配 " + snippets.length + " 个代码片段" : "未匹配到源码，仅依据工单分析";
+    message("sourceStatus", "已读 " + result.files + " 个文件，" + found + "。" + note, !snippets.length || !!note);
+    for (const snippet of snippets) {
+      const item = document.createElement("details");
+      const title = document.createElement("summary");
+      const pre = document.createElement("pre");
+      title.textContent = snippet.path + ":" + snippet.startLine;
+      pre.textContent = snippet.code.split("\n").map((line, i) => (i + snippet.startLine) + "  " + line).join("\n");
+      item.append(title, pre);
+      $("snippets").append(item);
+    }
+  }
+  const messages = messagesFor(issue, snippets);
+  $("preview").textContent = JSON.stringify(JSON.parse(messages[1].content), null, 2);
+  $("preview").parentElement.hidden = false;
+  return messages;
+}
+
+// Only the explicit analysis click can send issue data. Preview never calls the model.
+async function manualAnalysis(send) {
+  if (!analysisAllowed() || controller || applying) return;
   controller = new AbortController();
+  const { signal } = controller;
+  setAnalysisBusy(true);
+  message("aiStatus", send ? "正在准备分析…" : "正在准备预览…");
   try {
     await onIssue("probe");
-    if (token !== revision) return;
-    const raw = await complete(settings, messagesFor(issue, snippets), controller.signal);
-    if (token !== revision) return;
-    advice = decision(raw, issue.transitions);
-    const recommended = issue.transitions.find(t => t.id === advice.id);
-    const label = t => t.name + (t.to ? " → " + t.to : "");
-    $("action").replaceChildren(new Option("请选择流程", ""),
-      ...issue.transitions.map(t => new Option(label(t), t.id)));
-    $("action").value = advice.id;
-    $("suggestion").textContent = recommended?.name || "请人工选择";
-    $("destination").textContent = recommended?.to ? "→ " + recommended.to : "";
-    $("analysis").textContent = advice.analysis;
-    $("reason").textContent = advice.reason;
-    $("result").hidden = false;
-    message("notice", !issue.transitions.length ? "未读取到可用流程。可尝试打开 Jira 流程菜单或表单后点击顶部刷新。" : "");
+    signal.throwIfAborted();
+    if (!send) previewMessages = null;
+    const messages = previewMessages || await prepareMessages(signal);
+    signal.throwIfAborted();
+    if (!send) {
+      previewMessages = messages;
+      $("preview").parentElement.open = true;
+      message("aiStatus", "仅预览，未发送。点击 AI 分析将使用这份内容。");
+      return;
+    }
+    await onIssue("probe");
+    if (signal.aborted || !analysisAllowed()) return;
+    message("aiStatus", "正在分析…");
+    const raw = await complete(settings, messages, signal);
+    signal.throwIfAborted();
+    const result = decision(raw, issue.transitions);
+    const saved = await rememberAnalysis(cacheKey, issue, result).then(() => true, () => false);
+    signal.throwIfAborted();
+    advice = result;
+    previewMessages = null;
+    $("preview").parentElement.open = false;
     updateDraft();
+    message("aiStatus", saved ? "分析完成，已保留当前目标流程。" : "分析完成，但结果未能缓存。");
   } catch (error) {
-    if (token === revision) message("notice", explain(error), true);
+    if (!signal.aborted) message("aiStatus", explain(error), true);
   } finally {
-    if (token === revision) {
-      $("analyze").disabled = false;
-      $("analyzeLabel").textContent = "重新分析";
+    if (!signal.aborted) {
+      controller = null;
+      setAnalysisBusy(false);
     }
   }
 }
 
+// Use Jira's field choices when available, retaining text entry for older servers.
+function draftField(id, choices, value) {
+  const options = [...new Set((choices || []).filter(v => typeof v === "string" && v.trim()))];
+  const field = document.createElement(options.length ? "select" : "input");
+  field.id = id;
+  if (options.length) {
+    field.add(new Option("保持原值", ""));
+    for (const option of options) field.add(new Option(option, option));
+    field.value = options.find(option => option.trim().toLowerCase() === value?.trim().toLowerCase()) || "";
+  } else {
+    field.placeholder = "保持原值";
+    field.value = value || "";
+  }
+  $(id).replaceWith(field);
+}
+
+function renderReview(action, previous = {}, form = action.form) {
+  $("review").hidden = !isReview(action);
+  $("reviewFields").replaceChildren();
+  if (!isReview(action)) return;
+  const saved = reviewPreferences[reviewKey()] || {};
+  const choices = { ...action.reviewOptions, ...form?.options };
+  const text = previous.review || (advice ? reviewText(issue, advice) : { scope: "无" });
+  const manual = new Set(previous.manual || []);
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "查看和修改评审文本";
+  details.append(summary);
+  $("reviewFields").append(grid, details);
+  function drawChoice(name) {
+    const id = "review-" + name;
+    const parent = $("review-category")?.value;
+    const nested = children(action.reviewOptions?.category, parent);
+    const items = name === "subCategory" && nested.length ? nested : choices[name];
+    const wanted = manual.has(name) ? text[name] :
+      form?.current[name] || saved[name] || reviewDefaults[name];
+    draftField(id, labels(items), reviewChoice(name, items, wanted));
+    $(id).dataset.manual = String(manual.has(name));
+    $(id).onchange = () => {
+      $(id).dataset.manual = "true";
+      if (name === "category") {
+        manual.delete("subCategory");
+        drawChoice("subCategory");
+      }
+    };
+  }
+  for (const [name, label] of Object.entries(reviewLabels)) {
+    const row = document.createElement("label");
+    row.textContent = label;
+    const select = name in reviewDefaults;
+    const field = document.createElement(select ? "input" : "textarea");
+    field.id = "review-" + name;
+    row.append(field);
+    (select ? grid : details).append(row);
+    if (select) drawChoice(name);
+    else {
+      field.rows = name === "scope" ? 1 : 3;
+      field.value = text[name] || "";
+    }
+  }
+}
+
+async function rememberChoices(values, filled) {
+  if (!values.manual?.length) return;
+  const key = reviewKey();
+  const saved = reviewPreferences[key] ||= {};
+  for (const name of values.manual) {
+    if (filled.includes(reviewLabels[name])) saved[name] = values.review[name];
+  }
+  await chrome.storage.local.set({ reviewPreferences });
+}
+
 function updateDraft() {
   message("feedback");
+  if (draftId && draftDirty) edits.set(draftId, draftValues());
+  draftDirty = false;
   const action = issue.transitions.find(t => t.id === $("action").value);
-  $("apply").disabled = $("draft").hidden = footer.hidden = !action;
+  draftId = action?.id;
+  $("apply").disabled = $("draft").hidden = !action;
   if (!action) return;
-  const selected = action.id === advice.id ? advice : {};
-  $("priority").value = selected.priority || "";
-  $("report").value = selected.report || "";
-  $("date").value = dueDate(selected.days ?? null);
+  showAnalysis();
+  const draft = advice?.drafts.find(d => d.id === action.id && d.name === action.name && d.to === action.to);
+  const edited = edits.get(action.id);
+  const selected = edited || draft || { comment: advice?.commonComment };
+  renderReview(action, edited);
+  const show = name => !isReview(action) || action.fields?.[name] || action.options[name];
+  for (const name of ["priority", "report", "date"]) $(name).closest("label").hidden = !show(name);
+  draftField("priority", action.options.priority, show("priority") ? selected.priority : "");
+  $("report").value = show("report") ? selected.report || "" : "";
+  $("date").value = show("date") ? selected.date ?? dueDate(selected.days ?? null) : "";
   $("comment").value = selected.comment || "";
-  $("features").hidden = !action.options.feature;
-  $("parent").value = selected.feature?.[0] || "";
-  $("child").value = selected.feature?.[1] || "";
-  $("apply").textContent = action.screen ? "打开流程并预填" : "预填已打开的表单";
-  if (!action.screen) message("feedback", "请手动打开对应表单。没有表单的流程可能立即提交，请谨慎操作。", true);
+  const features = action.options.feature || [];
+  $("features").hidden = !features.length && !action.fields?.feature && !action.fields?.child && !isReview(action);
+  const [parent, child] = edited?.feature || featureDefault;
+  draftField("parent", labels(features), parent);
+  const updateChild = value => {
+    const options = children(features, $("parent").value);
+    draftField("child", labels(options.length ? options : action.options.child), value);
+  };
+  const isIot = () => $("parent").value.trim().toUpperCase() === featureDefault[0];
+  updateChild(edited ? child : isIot() ? featureDefault[1] : "");
+  $("parent").onchange = () => updateChild(isIot() ? featureDefault[1] : "");
+  $("apply").textContent = action.screen ? "按草稿选择流程并填写 Jira" : "填写已打开的 Jira 表单";
+  if (!action.screen) message("feedback", "无法确认此流程有表单。请先核实并打开「" + action.name + "」，再点击填写。无表单的流程可能立即提交。", true);
+}
+
+function setApplying(busy) {
+  applying = $("action").disabled = busy;
+  setAnalysisBusy(false);
+}
+
+function draftValues() {
+  const review = $("review").hidden ? null : Object.fromEntries(
+    Object.keys(reviewLabels).map(name => [name, $("review-" + name).value.trim()])
+  );
+  return {
+    review, manual: review ? Object.keys(reviewDefaults).filter(name => $("review-" + name).dataset.manual === "true") : [],
+    priority: $("priority").value.trim(), report: $("report").value, date: $("date").value,
+    comment: $("comment").value.trim(), feature: $("features").hidden ? [] : [$("parent").value.trim(), $("child").value.trim()]
+  };
 }
 
 async function apply() {
   const action = issue.transitions.find(t => t.id === $("action").value);
-  if (!action || applying || !$("date").reportValidity()) return;
+  if (!action || applying || controller || !$("date").reportValidity()) return;
   const token = revision;
-  applying = $("apply").disabled = $("analyze").disabled = $("action").disabled = true;
-  const values = {
-    priority: $("priority").value.trim(), report: $("report").value, date: $("date").value,
-    comment: $("comment").value.trim(), feature: [$("parent").value.trim(), $("child").value.trim()]
-  };
+  setApplying(true);
+  const values = draftValues();
+  const buttonText = $("apply").textContent;
+  $("apply").textContent = "正在填写…";
   const params = { action, values, issueId: issue.issueId };
-  message("feedback", "等待 Jira 流程表单…");
+  message("feedback", "正在查找「" + action.name + "」表单…");
+  $("feedback").scrollIntoView({ block: "nearest" });
   try {
     let response = await onIssue("open", params);
-    for (let i = 0; response.waiting && i < 16; i++) {
+    for (let i = 0; (response.waiting || response.form) && i < 16; i++) {
+      if (token !== revision) return;
+      if (response.form) {
+        renderReview(action, values, response.form);
+        setApplying(true);
+        Object.assign(values, draftValues());
+        params.inspected = true;
+        response = await onIssue("fill", params);
+        continue;
+      }
       await pause(400);
       if (token !== revision) return;
       response = await onIssue(response.menu ? "menu" : "fill", { ...params, finalAttempt: i === 15 });
     }
     if (token !== revision) return;
-    if (response.waiting) throw new Error("未检测到对应表单，请手动打开后再点预填。");
-    const { filled, skipped } = response;
+    if (response.waiting || response.form) throw new Error("未检测到对应表单，请手动打开后再点预填。");
+    const { filled, skipped, verify = [] } = response;
+    await rememberChoices(values, filled);
+    if (token !== revision) return;
     const summary = filled.length ? "已填入或匹配 " + filled.join("、") + "。" : "未改动字段。";
-    message("feedback", summary + (skipped.length ? "请手动检查 " + skipped.join("、") + "。" : "") + "尚未提交。", !!skipped.length);
+    const check = [...skipped, ...verify];
+    message("feedback", "已选中「" + action.name + "」。" + summary + (check.length ? "请手动检查 " + check.join("、") + "。" : "") + "尚未提交。", !!check.length);
   } catch (error) {
     if (token === revision) message("feedback", explain(error), true);
   } finally {
-    if (token === revision) applying = $("apply").disabled = $("analyze").disabled = $("action").disabled = false;
+    if (token === revision) {
+      setApplying(false);
+      $("apply").textContent = buttonText;
+      $("feedback").scrollIntoView({ block: "nearest" });
+    }
   }
 }
 
-$("analyze").onclick = analyze;
-$("action").onchange = updateDraft;
+$("prepare").onclick = () => manualAnalysis(false);
+$("analyze").onclick = () => manualAnalysis(true);
+$("draft").oninput = $("draft").onchange = () => { draftDirty = true; };
+$("action").onchange = () => {
+  stopAnalysis();
+  updateDraft();
+};
 $("apply").onclick = apply;
 chrome.tabs.onActivated.addListener(poll);
 document.addEventListener("visibilitychange", poll);
