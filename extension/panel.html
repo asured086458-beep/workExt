@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jira 择流</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <header>
+    <svg class="brand" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#115d55"/><path d="m7 16 6 6 11-12" stroke="#b8f6d2" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>Jira 择流</h1>
+    <span id="mode">AI 助手</span>
+    <button id="refresh" class="icon" title="重新读取当前问题" aria-label="重新读取当前问题">
+      <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>
+    </button>
+    <button id="setup" class="icon" title="连接设置" aria-label="连接设置">
+      <svg viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h9m4 0h3"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg>
+    </button>
+  </header>
+  <main>
+    <form id="settings" hidden>
+      <h2>连接设置</h2>
+      <p>使用当前浏览器的 Jira 登录状态。保存时仅申请以下两个站点的访问权限。</p>
+      <section>
+        <label>Jira 根地址<input type="url" id="jira" value="http://192.168.2.70:8080" required></label>
+        <label>AI 接口地址<input type="url" id="endpoint" placeholder="https://api.example.com/v1" required></label>
+        <small>支持 OpenAI 兼容的 Chat Completions 接口，可填 Base URL 或完整路径。</small>
+        <label>模型名称<input id="model" placeholder="服务商提供的模型 ID" required></label>
+        <label>API Key<input id="key" type="password" autocomplete="off" required placeholder="输入服务商密钥"></label>
+        <small>密钥保存在本机扩展存储中，未加密，不同步。</small>
+      </section>
+      <section>
+        <h3>项目路径（可选）</h3>
+        <div class="row project">
+          <strong id="folder">未选择项目</strong>
+          <button id="choose" type="button">选择文件夹</button>
+          <button id="forget" type="button" hidden>移除</button>
+        </div>
+        <small>选择本机项目根目录并授予只读权限。Chrome 只显示文件夹名称。</small>
+        <div id="projectOptions" hidden>
+          <label>检索子路径<input id="projectPath" placeholder="例如 module_launcher/src，留空检索整个项目" autocomplete="off"></label>
+          <p>分析时会将匹配的源码片段、相对路径及行号发送给所填 AI 服务。仅选择允许共享的项目。</p>
+          <label class="toggle"><input id="autoCode" type="checkbox">允许自动分析时发送源码</label>
+          <small>关闭时，已配置项目的问题需预览后手动点击分析。</small>
+        </div>
+        <p id="projectNotice" role="status"></p>
+      </section>
+      <section>
+        <label class="toggle"><input id="auto" type="checkbox">切换问题时自动分析</label>
+        <p>侧栏打开时生效。分析会把标题、描述、状态、优先级、类型、解决结果及流程选项发给所填 AI 服务。请先确认公司允许共享这些内容。</p>
+      </section>
+      <button class="primary" type="submit">保存并授权</button>
+      <div class="row">
+        <button type="button" id="test">测试 AI 连接</button>
+        <button type="button" id="cancel">返回</button>
+        <button type="button" id="clear">清除配置</button>
+      </div>
+      <p id="configNotice" role="status"></p>
+    </form>
+
+    <div id="home" hidden>
+      <div id="empty">
+        <svg viewBox="0 0 76 76" aria-hidden="true">
+          <circle cx="38" cy="38" r="37" fill="#e0f1e9"/>
+          <g stroke="#14685c" stroke-width="2.5" fill="white" stroke-linejoin="round" stroke-linecap="round">
+            <rect x="21" y="17" width="34" height="42" rx="6"/>
+            <path d="M30 28h16M30 36h10M30 44h6"/>
+            <circle cx="51" cy="49" r="10" fill="#b8f6d2"/><path d="m58 56 6 6"/>
+          </g>
+        </svg>
+        <h2>等待 Jira 问题</h2>
+        <p id="waiting">请在已配置的 Jira 站点打开问题详情。</p>
+      </div>
+      <div id="active" hidden>
+        <section>
+          <div class="row meta"><strong id="issueKey"></strong><span id="status"></span></div>
+          <h2 id="summary"></h2>
+          <div id="sources" hidden>
+            <strong id="projectName"></strong>
+            <p id="sourceStatus" role="status"></p>
+            <button id="reauthorize" type="button" hidden>重新授权读取项目</button>
+            <div id="snippets"></div>
+          </div>
+          <details><summary>查看发送给 AI 的内容</summary><pre id="preview"></pre></details>
+        </section>
+        <button id="analyze" class="primary">
+          <svg viewBox="0 0 24 24"><path d="M10 3q0 9-8 9 8 0 8 9 0-9 8-9-8 0-8-9ZM19 2v6m-3-3h6"/></svg>
+          <span id="analyzeLabel">分析当前问题</span>
+        </button>
+        <p id="notice" role="status"></p>
+        <div id="result" hidden>
+          <section class="recommend">
+            <h3>建议流程</h3>
+            <strong id="suggestion"></strong>
+            <span id="destination"></span>
+            <p id="reason"></p>
+          </section>
+          <section>
+            <h3>问题分析</h3>
+            <p id="analysis"></p>
+          </section>
+          <section>
+            <h3>流转草稿</h3>
+            <label>目标流程<select id="action"></select></label>
+            <div id="draft">
+              <div class="grid">
+                <label>优先级<input id="priority" placeholder="保持原值"></label>
+                <label>自测报告<select id="report"><option value="">保持原值</option><option>是</option><option>否</option></select></label>
+              </div>
+              <label>计划解决日期<input id="date" type="date"></label>
+              <div id="features" class="grid">
+                <label>特性<input id="parent" placeholder="保持原值"></label>
+                <label>子特性<input id="child" placeholder="保持原值"></label>
+              </div>
+              <label>备注<textarea id="comment" rows="5" placeholder="留空则跳过"></textarea></label>
+              <small>保留处理人、已有日期和备注。下拉选项按文字匹配，请在 Jira 中核对并提交。</small>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+  <footer hidden>
+    <p id="feedback" role="status"></p>
+    <button id="apply" class="primary">打开流程并预填</button>
+  </footer>
+</body>
+</html>

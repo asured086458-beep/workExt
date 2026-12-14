@@ -1,0 +1,79 @@
+:root {
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #19342f;
+  background: #f5f7f6;
+  --accent: #115d55;
+  --muted: #566d67;
+  --line: #dbe5e1;
+}
+* { box-sizing: border-box }
+[hidden], p:empty { display: none !important }
+body, h1, h2, h3, p, pre { margin: 0 }
+body { overflow-wrap: anywhere; height: 100vh; display: flex; flex-direction: column }
+header, .row, button, .toggle { display: flex; align-items: center; gap: 8px }
+header {
+  padding: 13px 16px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.brand { width: 30px }
+h1 { font-size: 17px; letter-spacing: -.3px }
+h2 { font-size: 17px; line-height: 1.5 }
+h3 { font-size: 14px; margin-bottom: 7px }
+#mode, #status {
+  font-size: 12px;
+  padding: 2px 8px;
+  background: #e9f2ef;
+  color: var(--accent);
+  border-radius: 6px;
+}
+#mode { margin-right: auto }
+button, input, select, textarea { font: inherit; color: inherit; background: white; border: 1px solid #cfdcd7; border-radius: 8px }
+button { cursor: pointer; justify-content: center; padding: 8px 10px; font-weight: 550; font-size: 13px }
+button:hover { background: #ebf3f0 }
+button:disabled { opacity: .55; cursor: default }
+button svg { width: 19px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8 }
+.icon { border: none; padding: 6px; color: var(--muted) }
+.primary { background: var(--accent); color: white; border: none; width: 100%; padding: 11px; font-size: 14px }
+.primary:hover { background: #0d4d46 }
+main { padding: 16px; width: 100%; max-width: 580px; margin: 0 auto; flex: 1; overflow: auto }
+section { border: 1px solid var(--line); background: white; border-radius: 13px; padding: 15px; margin-bottom: 12px }
+section > :first-child { margin-top: 0 }
+p, small, details { color: var(--muted); margin-top: 8px; font-size: 13px; white-space: pre-wrap }
+small { display: block; font-size: 12px }
+#settings > p, #settings > .row { margin: 10px 0 16px }
+#clear { color: #a44322; margin-left: auto }
+.project strong { flex: 1; min-width: 0; font-size: 13px; color: var(--accent) }
+.project button { flex-shrink: 0; padding: 6px 8px }
+#sources { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px }
+#snippets summary { color: var(--accent); font: 12px/1.5 monospace }
+#snippets pre { background: #f3f7f5; padding: 8px; border-radius: 6px }
+label { display: block; margin-top: 12px; font-size: 13px; font-weight: 550 }
+input, select, textarea { display: block; margin-top: 5px; width: 100%; min-width: 0; padding: 8px; font-size: 14px; font-weight: 400 }
+textarea { resize: vertical }
+input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0 }
+:focus-visible { outline: 2px solid #289c89; outline-offset: 2px }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.meta { justify-content: space-between; margin-bottom: 9px; color: var(--accent); font-size: 13px }
+summary { cursor: pointer; font-size: 12px }
+pre { white-space: pre-wrap; max-height: 240px; overflow: auto; font: 12px/1.55 monospace; margin-top: 8px }
+#empty { text-align: center; margin: 18vh auto; max-width: 280px }
+#empty svg { width: 76px; margin-bottom: 15px }
+#result { margin-top: 12px }
+.recommend { background: #e3f4ec; border-color: #c5e6d6; color: var(--accent) }
+.recommend h3 { font-size: 12px }
+.recommend strong { display: block; font-size: 17px }
+#destination { font-size: 13px; font-weight: 550 }
+#analysis, #reason { font-size: 14px; color: #334d45 }
+footer { width: 100%; max-width: 580px; margin: 0 auto; padding: 10px 16px 14px; border-top: 1px solid var(--line); background: white }
+[role=status]:not(:empty) { padding: 9px 12px; background: #e1efea; color: var(--accent); border-radius: 8px; margin: 10px 0 }
+[role=status].warn:not(:empty) { background: #fff0dd; color: #874010 }
+@media (max-width: 330px) {
+  main, section { padding: 10px }
+  #mode { visibility: hidden; max-width: 0; height: 1px; padding: 0 }
+  .row { flex-wrap: wrap }
+  .grid { grid-template-columns: 1fr }
+}
