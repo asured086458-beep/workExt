@@ -60,12 +60,13 @@ try {
     }
     if (url.href === "https://model.example/v1/chat/completions") {
       calls.push(req.postDataJSON());
+      const { targetId } = JSON.parse(calls.at(-1).messages[1].content);
       assert.equal(req.headers().authorization, "Bearer mock-key");
       return route.fulfill({
         headers: { "Access-Control-Allow-Origin": "*" },
         json: { choices: [{ message: { content: JSON.stringify({
-          analysis: "旧用户仍可操作开关，可能是权限缓存未刷新。", id: "21", days: 2, report: "是",
-          priority: "高", reason: "缺陷可复现，尚未修复。", comment: "核对转移后的权限。",
+          analysis: "旧用户仍可操作开关，可能是权限缓存未刷新。", id: targetId, days: 2, report: "是",
+          priority: "高", reason: "缺陷可复现，尚未修复。", comment: targetId === "21" ? "核对转移后的权限。" : "当前流程 " + targetId,
           review: { risk: "中，检查权限缓存。", solution: "刷新权限缓存。", steps: "重新登录后检查权限。" },
           commonComment: "核查权限。", drafts: [{ id: "41", feature: ["设备", "升级"], comment: "回归转移前后两个账号的权限。" }]
         }) } }] }
@@ -136,12 +137,12 @@ try {
   assert.equal(await panel.innerText("#summary"), "权限转移后，原用户仍可操作开关");
   assert.equal(await panel.inputValue("#action"), "");
   assert.ok(await panel.isHidden("#analyze"));
+  await panel.evaluate(() => document.querySelector("#analyze").click());
   await panel.selectOption("#action", "121");
-  assert.ok(await panel.isHidden("#analyze"));
+  assert.ok(await panel.isVisible("#analyze"));
   assert.equal(await panel.inputValue("#review-method"), "优化");
   await panel.selectOption("#action", "41");
-  assert.ok(await panel.isHidden("#analyze"));
-  await panel.evaluate(() => document.querySelector("#analyze").click());
+  assert.ok(await panel.isVisible("#analyze"));
   assert.equal(calls.length, 0);
   await panel.selectOption("#action", "21");
   await panel.waitForSelector("#analyze");
@@ -210,7 +211,7 @@ try {
     action.value = "41";
     action.dispatchEvent(new Event("change"));
   });
-  assert.ok(await panel.isHidden("#analyze"));
+  assert.ok(await panel.isVisible("#analyze"));
   assert.ok(await panel.isEnabled("#apply"));
   await panel.selectOption("#action", "41");
   await panel.selectOption("#action", "21");
@@ -251,6 +252,7 @@ try {
   await panel.selectOption("#action", "41");
   assert.equal(await panel.inputValue("#comment"), "回归转移前后两个账号的权限。");
   await panel.selectOption("#action", "51");
+  assert.ok(await panel.isVisible("#analyze"));
   assert.equal(await panel.inputValue("#comment"), "核查权限。");
   await panel.click("#refresh");
   await panel.getByText(/流程已变化/).waitFor();
@@ -407,9 +409,29 @@ try {
   await panel.selectOption("#action", "121");
   assert.equal(await panel.inputValue("#review-method"), "修正");
   assert.equal(calls.length, 4);
+  for (const id of ["121", "41", "31"]) {
+    await panel.selectOption("#action", id);
+    if (id === "41") await panel.selectOption("#priority", "中");
+    await panel.click("#analyze");
+    await panel.getByText(/分析完成/).waitFor();
+    assert.equal(JSON.parse(calls.at(-1).messages[1].content).targetId, id);
+    assert.equal(await panel.inputValue("#action"), id);
+    assert.equal(await panel.inputValue("#comment"), "当前流程 " + id);
+    if (id === "121") {
+      assert.equal(await panel.inputValue("#review-method"), "修正");
+      assert.match(await panel.inputValue("#review-tests"), /重新登录/);
+    }
+    if (id === "41") {
+      assert.equal(await panel.inputValue("#priority"), "中");
+      assert.equal(await panel.inputValue("#report"), "是");
+    }
+  }
+  await panel.selectOption("#action", "41");
+  assert.equal(await panel.inputValue("#comment"), "当前流程 41");
+  assert.equal(calls.length, 7);
   assert.equal(await jira.evaluate(() => window.submits), 0);
   assert.deepEqual(errors, []);
-  console.log("PASS: manual Analysis And Modify only, legacy settings ignored, preview, caching, project scope, IOT/APP, Modify Review and no submission");
+  console.log("PASS: manual per-transition analysis, preserved edits, preview, caching, project scope, IOT/APP, Modify Review and no submission");
 } finally {
   await browser.close();
 }

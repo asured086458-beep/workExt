@@ -12,7 +12,7 @@ let savedFolder = settings?.project ? await projectHandle(settings.project.id).c
 let selectedFolder = savedFolder;
 let previewMessages = null;
 let current, issue, advice, controller, signature, pending;
-let cacheKey, draftId, draftDirty = false;
+let cacheKey, draftId;
 const edits = new Map();
 const reviewPreferences = (await chrome.storage.local.get("reviewPreferences")).reviewPreferences || {};
 const reviewKey = () => JSON.stringify([settings.jira, issue.key.split("-")[0]]);
@@ -33,7 +33,6 @@ function reset() {
   revision++;
   stopAnalysis();
   cacheKey = draftId = null;
-  draftDirty = false;
   edits.clear();
   current = issue = advice = signature = pending = null;
   setApplying(false);
@@ -243,9 +242,8 @@ async function loadIssue(token) {
   }
 }
 
-function analysisAllowed() {
-  const action = issue?.transitions.find(t => t.id === $("action").value);
-  return !!action && /^analysis\s+and\s+modify$/i.test(action.name.trim());
+function selectedAction() {
+  return issue?.transitions.find(t => t.id && t.id === $("action").value);
 }
 
 function stopAnalysis() {
@@ -266,19 +264,17 @@ function setAnalysisBusy(busy) {
   for (const field of $("draft").querySelectorAll("input, select, textarea, button")) field.disabled = busy || applying;
 }
 
-function showAnalysis() {
-  $("aiTools").hidden = !analysisAllowed();
-  if ($("aiTools").hidden) return;
+function showAnalysis(action) {
+  $("aiTools").hidden = false;
   const content = settings.project ? "工单及匹配的源码" : "工单信息";
-  $("aiHint").textContent = "点击 AI 分析将" + content + "发送至 " + new URL(settings.endpoint).host + "。预览仅在本机生成。";
-  $("analyze").textContent = advice ? "重新 AI 分析" : "AI 分析";
+  $("aiHint").textContent = "点击 AI 分析将" + content + "发送至 " + new URL(settings.endpoint).host + "，补全「" + action.name + "」草稿。预览仅在本机生成。";
+  $("analyze").textContent = advice?.id === action.id ? "重新 AI 分析" : "AI 分析";
   $("insight").hidden = !advice;
   if (!advice) return;
-  const recommended = issue.transitions.find(t => t.id === advice.id);
-  $("suggestion").textContent = recommended ? "建议 " + recommended.name : "";
-  $("destination").textContent = recommended?.to ? "→ " + recommended.to : "";
+  $("suggestion").textContent = action.name;
+  $("destination").textContent = action.to ? "→ " + action.to : "";
   $("analysis").textContent = advice.analysis;
-  $("reason").textContent = advice.reason;
+  $("reason").textContent = advice.id === action.id ? advice.reason : "";
 }
 
 async function prepareMessages(signal) {
@@ -318,7 +314,7 @@ async function prepareMessages(signal) {
       $("snippets").append(item);
     }
   }
-  const messages = messagesFor(issue, snippets);
+  const messages = messagesFor(issue, snippets, draftId);
   $("preview").textContent = JSON.stringify(JSON.parse(messages[1].content), null, 2);
   $("preview").parentElement.hidden = false;
   return messages;
@@ -326,7 +322,8 @@ async function prepareMessages(signal) {
 
 // Only the explicit analysis click can send issue data. Preview never calls the model.
 async function manualAnalysis(send) {
-  if (!analysisAllowed() || controller || applying) return;
+  const action = selectedAction();
+  if (!action || controller || applying) return;
   controller = new AbortController();
   const { signal } = controller;
   setAnalysisBusy(true);
@@ -344,18 +341,28 @@ async function manualAnalysis(send) {
       return;
     }
     await onIssue("probe");
-    if (signal.aborted || !analysisAllowed()) return;
+    if (signal.aborted || selectedAction() !== action) return;
     message("aiStatus", "正在分析…");
     const raw = await complete(settings, messages, signal);
     signal.throwIfAborted();
     const result = decision(raw, issue.transitions);
+    const target = result.drafts.find(d => d.id === action.id);
+    if (!target) throw new Error("AI 未返回当前流程的草稿，请重试。");
+    // Preserve drafts already prepared for other transitions on this issue.
+    for (const old of advice?.drafts || []) {
+      if (old.id === action.id) continue;
+      const index = result.drafts.findIndex(d => d.id === old.id);
+      if (index < 0) result.drafts.push(old);
+      else if (result.drafts[index].name === old.name && result.drafts[index].to === old.to) result.drafts[index] = old;
+    }
+    if (!isReview(action) && advice?.review) result.review = advice.review;
     const saved = await rememberAnalysis(cacheKey, issue, result).then(() => true, () => false);
     signal.throwIfAborted();
     advice = result;
     previewMessages = null;
     $("preview").parentElement.open = false;
     updateDraft();
-    message("aiStatus", saved ? "分析完成，已保留当前目标流程。" : "分析完成，但结果未能缓存。");
+    message("aiStatus", "分析完成，已更新「" + action.name + "」草稿。核对后点击下方按钮填写 Jira。" + (saved ? "" : "结果未能缓存。"));
   } catch (error) {
     if (!signal.aborted) message("aiStatus", explain(error), true);
   } finally {
@@ -388,7 +395,7 @@ function renderReview(action, previous = {}, form = action.form) {
   if (!isReview(action)) return;
   const saved = reviewPreferences[reviewKey()] || {};
   const choices = { ...action.reviewOptions, ...form?.options };
-  const text = previous.review || (advice ? reviewText(issue, advice) : { scope: "无" });
+  const text = { ...(advice ? reviewText(issue, advice) : { scope: "无" }), ...previous.review };
   const manual = new Set(previous.manual || []);
   const grid = document.createElement("div");
   grid.className = "grid";
@@ -442,16 +449,14 @@ async function rememberChoices(values, filled) {
 
 function updateDraft() {
   message("feedback");
-  if (draftId && draftDirty) edits.set(draftId, draftValues());
-  draftDirty = false;
-  const action = issue.transitions.find(t => t.id === $("action").value);
+  const action = selectedAction();
   draftId = action?.id;
   $("apply").disabled = $("draft").hidden = !action;
   if (!action) return;
-  showAnalysis();
+  showAnalysis(action);
   const draft = advice?.drafts.find(d => d.id === action.id && d.name === action.name && d.to === action.to);
   const edited = edits.get(action.id);
-  const selected = edited || draft || { comment: advice?.commonComment };
+  const selected = { comment: advice?.commonComment, ...draft, ...edited };
   renderReview(action, edited);
   const show = name => !isReview(action) || action.fields?.[name] || action.options[name];
   for (const name of ["priority", "report", "date"]) $(name).closest("label").hidden = !show(name);
@@ -468,7 +473,7 @@ function updateDraft() {
     draftField("child", labels(options.length ? options : action.options.child), value);
   };
   const isIot = () => $("parent").value.trim().toUpperCase() === featureDefault[0];
-  updateChild(edited ? child : isIot() ? featureDefault[1] : "");
+  updateChild(edited?.feature ? child : isIot() ? featureDefault[1] : "");
   $("parent").onchange = () => updateChild(isIot() ? featureDefault[1] : "");
   $("apply").textContent = action.screen ? "按草稿选择流程并填写 Jira" : "填写已打开的 Jira 表单";
   if (!action.screen) message("feedback", "无法确认此流程有表单。请先核实并打开「" + action.name + "」，再点击填写。无表单的流程可能立即提交。", true);
@@ -538,7 +543,22 @@ async function apply() {
 
 $("prepare").onclick = () => manualAnalysis(false);
 $("analyze").onclick = () => manualAnalysis(true);
-$("draft").oninput = $("draft").onchange = () => { draftDirty = true; };
+$("draft").oninput = $("draft").onchange = ({ target }) => {
+  if (!draftId || !target.id) return;
+  const edited = edits.get(draftId) || {};
+  if (target.id.startsWith("review-")) {
+    const name = target.id.slice(7);
+    edited.review ||= {};
+    edited.review[name] = target.value;
+    if (name === "category") delete edited.review.subCategory;
+    edited.manual = Object.keys(edited.review).filter(key => key in reviewDefaults);
+  } else if (["parent", "child"].includes(target.id)) {
+    edited.feature = [$("parent").value, $("child").value];
+  } else {
+    edited[target.id] = target.value;
+  }
+  edits.set(draftId, edited);
+};
 $("action").onchange = () => {
   stopAnalysis();
   updateDraft();
