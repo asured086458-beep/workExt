@@ -134,14 +134,18 @@ export async function jiraPage(request) {
     };
     let transitions = workflow?.transitions?.filter(t => /^\d+$/.test(t.id) && t.name).map(t => {
       const fields = {}, required = [];
+      let customScreen = false;
       for (const [id, field] of Object.entries(t.fields || {})) {
         const name = kind(field.name);
+        // Jira Server can omit hasScreen. Editable custom fields can prove a
+        // screen exists even when the draft has no mapping for those fields.
+        const custom = /^customfield_\d+$/.test(id);
+        const editable = field.operations == null ? !!name :
+          Array.isArray(field.operations) && field.operations.includes("set");
+        if (custom && editable) customScreen = true;
         if (name && field.required) required.push(name);
-        if (name && /^(customfield_\d+|priority|comment)$/.test(id)) fields[name] = id;
+        if (name && (custom || id === "priority" || id === "comment")) fields[name] = id;
       }
-      // Some Server versions omit hasScreen but list the editable custom fields.
-      // Never infer a screen over an explicit false or from a generic comment field.
-      const customScreen = Object.values(fields).some(id => id.startsWith("customfield_"));
       const screen = !!details?.id && (t.hasScreen === true || (t.hasScreen == null && customScreen));
       return {
         id: String(t.id), name: t.name, to: t.to?.name || "", screen, fields,

@@ -28,8 +28,15 @@ try {
     if (url.origin === "https://jira.example") {
       assert.equal(req.method(), "GET");
       if (moved && url.pathname.endsWith("/transitions")) return route.fulfill({ json: { transitions: [
-        { id: "41", name: "Regression Test", to: { name: "测试人员回归测试" }, hasScreen: true },
-        { id: "51", name: "CCB Review", hasScreen: true }
+        { id: "41", name: "Regression Test", to: { name: "测试人员回归测试" }, fields: {
+          fixVersions: { name: "合入的版本", operations: ["set", "add", "remove"] },
+          customfield_10140: { name: "合入硬件版本", operations: ["set"] },
+          customfield_11417: { name: "正式版本自测结果", operations: ["set"] }
+        } },
+        { id: "51", name: "CCB Review", fields: {
+          comment: { name: "备注", operations: ["set"] },
+          customfield_10140: { name: "合入硬件版本", operations: [] }
+        } }
       ] } });
       if (url.pathname.endsWith("/transitions")) return route.fulfill({ json: { transitions: [
         { id: "21", name: "Analysis And Modify", to: { name: "开发人员定位修改" }, hasScreen: true,
@@ -251,7 +258,39 @@ try {
   assert.equal(await panel.locator('#action option[value="21"]').count(), 0);
   await panel.selectOption("#action", "41");
   assert.equal(await panel.inputValue("#comment"), "回归转移前后两个账号的权限。");
+  // Jira Server omits hasScreen and returns only fields outside the draft.
+  assert.equal(await panel.innerText("#apply"), "按草稿选择流程并填写 Jira");
+  await jira.evaluate(() => {
+    document.body.insertAdjacentHTML("beforeend", `
+      <button id="opsbar-transitions_more">评审中</button>
+      <aui-dropdown-menu id="opsbar-transitions_more_drop" hidden>
+        <aui-item-link id="action_id_41"><a role="menuitem"
+          href="/secure/WorkflowUIDispatcher.jspa?id=88&action=41">Regression Test</a></aui-item-link>
+      </aui-dropdown-menu>`);
+    const menu = document.querySelector("#opsbar-transitions_more_drop");
+    document.querySelector("#opsbar-transitions_more").onclick = () => { menu.hidden = false; };
+    menu.querySelector("a").onclick = event => {
+      event.preventDefault();
+      document.body.insertAdjacentHTML("beforeend", `
+        <div id="workflow-transition-41-dialog" class="jira-dialog"><h2>Regression Test</h2><form>
+          <input name="id" type="hidden" value="88"><input name="action" type="hidden" value="41">
+          <textarea id="customfield_11417">已有实测记录</textarea>
+          <textarea id="comment"></textarea><button type="submit">Regression Test</button>
+        </form></div>`);
+    };
+  });
+  await panel.click("#apply");
+  await panel.getByText(/已选中「Regression Test」。.*尚未提交/).waitFor();
+  assert.equal(await jira.inputValue("#comment"), "回归转移前后两个账号的权限。");
+  assert.equal(await jira.inputValue("#customfield_11417"), "已有实测记录");
+  assert.equal(await jira.evaluate(() => window.submits), 0);
+  await jira.evaluate(() => {
+    document.querySelector("#workflow-transition-41-dialog").remove();
+    document.querySelector("#opsbar-transitions_more_drop").remove();
+    document.querySelector("#opsbar-transitions_more").remove();
+  });
   await panel.selectOption("#action", "51");
+  assert.equal(await panel.innerText("#apply"), "填写已打开的 Jira 表单");
   assert.ok(await panel.isVisible("#analyze"));
   assert.equal(await panel.inputValue("#comment"), "核查权限。");
   await panel.click("#refresh");

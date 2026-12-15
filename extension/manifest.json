@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Jira 择流 · AI 助手",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "结合本地项目代码分析当前 Jira 问题，推荐可用流程，并在确认后预填流转表单。",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "scripting", "storage"],
