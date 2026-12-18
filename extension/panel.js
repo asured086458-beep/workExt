@@ -1,10 +1,13 @@
-import { configuration, origins, complete, decision, dueDate, messagesFor } from "./ai.js";
+import { configuration, origins, complete, decision, localDate, messagesFor } from "./ai.js";
 import { jiraPage } from "./jira.js";
 import { projectHandle, normalizePath, openFolder, searchProject } from "./project.js";
 import { analysisKey, recallAnalysis, rememberAnalysis } from "./analysis-cache.js";
-import { children, featureDefault, isReview, labels, reviewChoice, reviewDefaults, reviewLabels, reviewText } from "./review.js";
+import { children, isReview, labels, reviewSelects, reviewLabels, reviewText } from "./review.js";
+import { choiceKey } from "./choices.js";
 
 const $ = id => document.getElementById(id);
+const isRegression = action => /^regression\s*test$/i.test(action?.name?.trim());
+const releaseFields = ["fixVersions", "hardwareVersion", "releaseTest"];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const defaults = { jira: $("jira").value, endpoint: "", key: "", model: "" };
 let settings = (await chrome.storage.local.get("connection")).connection;
@@ -14,8 +17,7 @@ let previewMessages = null;
 let current, issue, advice, controller, signature, pending;
 let cacheKey, draftId;
 const edits = new Map();
-const reviewPreferences = (await chrome.storage.local.get("reviewPreferences")).reviewPreferences || {};
-const reviewKey = () => JSON.stringify([settings.jira, issue.key.split("-")[0]]);
+let savedChoices = {};
 let revision = 0, polling = false, applying = false;
 
 function message(id, value = "", warn = false) {
@@ -139,12 +141,13 @@ $("test").onclick = () => configure(true);
 $("setup").onclick = () => showSettings(true);
 $("cancel").onclick = () => showSettings(false);
 $("clear").onclick = async () => {
-  if (!confirm("清除本机保存的密钥、配置、项目引用和站点授权？")) return;
+  if (!confirm("清除本机保存的密钥、配置、流程选项、项目引用和站点授权？")) return;
   if (settings.project) await projectHandle(settings.project.id, null);
   savedFolder = null;
   await chrome.storage.session.clear();
-  await chrome.storage.local.remove(["connection", "reviewPreferences"]);
-  for (const key of Object.keys(reviewPreferences)) delete reviewPreferences[key];
+  const keys = Object.keys(await chrome.storage.local.get(null)).filter(key => key.startsWith("choices:"));
+  await chrome.storage.local.remove(["connection", "reviewPreferences", ...keys]);
+  savedChoices = {};
   await removeUnused();
   settings = null;
   showSettings(true);
@@ -176,13 +179,26 @@ async function onIssue(mode, extra = {}) {
 // Require a stable key and title across two probes while Jira replaces the detail pane.
 async function poll() {
   if (polling || !$("settings").hidden || document.hidden) return;
+  // Keep an untouched default current when the panel stays open past midnight.
+  if (draftId && !$("date").closest("label").hidden && edits.get(draftId)?.date === undefined && document.activeElement !== $("date")) {
+    const today = localDate();
+    if ($("date").value !== today) $("date").value = today;
+  }
   polling = true;
   const token = revision;
   try {
     const tab = await activeTab();
+    const action = selectedAction();
     let identity;
     if (tab?.url && new URL(tab.url).origin === new URL(settings.jira).origin) {
-      identity = await run(tab, { mode: "probe" });
+      const probe = { mode: "probe" };
+      // A user may open the dialog directly after selecting the workflow in the panel.
+      if (tab.id === current?.tabId && isRegression(action) && !action.form && !applying && !controller) {
+        const { id, name, fields, extra, excluded } = action;
+        probe.action = { id, name, fields, extra, excluded };
+        probe.issueId = issue.issueId;
+      }
+      identity = await run(tab, probe);
     }
     if (token !== revision) return;
     if (!identity) {
@@ -190,8 +206,15 @@ async function poll() {
       $("waiting").textContent = "请在 " + new URL(settings.jira).host + " 打开问题详情。若已打开，请检查站点授权或刷新页面。";
       return;
     }
-    const id = JSON.stringify([tab.id, identity]);
-    if (id === signature) return;
+    const { form, ...identityFields } = identity;
+    const id = JSON.stringify([tab.id, identityFields]);
+    if (id === signature) {
+      if (form && action === selectedAction() && !applying && !controller) {
+        action.form = form;
+        renderFields(action);
+      }
+      return;
+    }
     if (pending !== id) {
       reset();
       pending = id;
@@ -200,7 +223,7 @@ async function poll() {
       return;
     }
     signature = id;
-    current = { tabId: tab.id, identity };
+    current = { tabId: tab.id, identity: identityFields };
     $("active").hidden = false;
     $("empty").hidden = true;
     $("issueKey").textContent = identity.key;
@@ -224,7 +247,9 @@ async function loadIssue(token) {
     if (token !== revision) return;
     const key = await analysisKey(settings, data);
     const cached = await recallAnalysis(key, data).catch(() => null);
+    const saved = await chrome.storage.local.get(data.transitions.map(t => choiceKey(settings.jira, data.key, t)));
     if (token !== revision) return;
+    savedChoices = saved;
     issue = data;
     advice = cached?.advice || null;
     cacheKey = key;
@@ -245,6 +270,16 @@ async function loadIssue(token) {
 function selectedAction() {
   return issue?.transitions.find(t => t.id && t.id === $("action").value);
 }
+
+chrome.storage.local.onChanged.addListener(changes => {
+  if (!issue) return;
+  for (const action of issue.transitions) {
+    const key = choiceKey(settings.jira, issue.key, action);
+    if (!changes[key]) continue;
+    savedChoices[key] = changes[key].newValue;
+    if (action === selectedAction() && !applying && !controller) updateDraft();
+  }
+});
 
 function stopAnalysis() {
   controller?.abort();
@@ -374,12 +409,12 @@ async function manualAnalysis(send) {
 }
 
 // Use Jira's field choices when available, retaining text entry for older servers.
-function draftField(id, choices, value) {
+function draftField(id, choices, value, emptyHint) {
   const options = [...new Set((choices || []).filter(v => typeof v === "string" && v.trim()))];
-  const field = document.createElement(options.length ? "select" : "input");
+  const field = document.createElement(options.length || emptyHint ? "select" : "input");
   field.id = id;
-  if (options.length) {
-    field.add(new Option("保持原值", ""));
+  if (options.length || emptyHint) {
+    field.add(new Option(emptyHint || "保持原值", ""));
     for (const option of options) field.add(new Option(option, option));
     field.value = options.find(option => option.trim().toLowerCase() === value?.trim().toLowerCase()) || "";
   } else {
@@ -389,14 +424,113 @@ function draftField(id, choices, value) {
   $(id).replaceWith(field);
 }
 
-function renderReview(action, previous = {}, form = action.form) {
+function renderFields(action) {
+  const saved = savedChoices[choiceKey(settings.jira, issue.key, action)] || {};
+  const draft = advice?.drafts.find(d => d.id === action.id && d.name === action.name && d.to === action.to);
+  const edited = edits.get(action.id) || {};
+  const manual = edited.choices || {};
+  const { options = {}, current = {}, extra = {}, release = {} } = action.form || {};
+  const available = { ...action.options, ...options };
+  const regression = isRegression(action);
+  const show = name => {
+    if (name === "date" && action.form) return action.form.hasDate;
+    if (regression && action.form) return !!options[name] || name in release;
+    return (!isReview(action) && !regression) || action.fields?.[name] || available[name];
+  };
+  // Earlier versions stored required Regression Test fields under their Jira IDs.
+  const previous = name => {
+    if (!regression || saved[name] != null) return saved[name];
+    const id = action.fields?.[name];
+    if (id) return saved[id];
+    if (name === "subCategory" && action.fields?.category) return saved[action.fields.category + ":1"];
+  };
+  const value = name => manual[name] ?? previous(name) ?? current[name] ?? "";
+  function draw(id, name, items, wanted) {
+    const list = labels(items);
+    let emptyHint;
+    if (regression && !list.length && !wanted && (id.startsWith("regression-") || id === "parent" || id === "child")) {
+      const parent = name === "child" ? $("parent") : name === "subCategory" ? $("regression-category") : null;
+      emptyHint = parent && !parent.value ? "请先选择上级" : action.form ? "请在 Jira 中选择" : "打开 Jira 表单后读取";
+    }
+    draftField(id, list, wanted, emptyHint);
+    $(id).dataset.choice = name;
+  }
+  function cascade(parentId, parent, childId, child) {
+    draw(parentId, parent, available[parent], value(parent));
+    const update = changed => {
+      const selected = $(parentId).value;
+      const nested = children(action.options[parent], selected);
+      const sameParent = selected === (current[parent] || "");
+      const items = nested.length ? nested : (sameParent ? available[child] : action.options[child]);
+      const wanted = changed || (!selected && value(parent)) ? "" : manual[child] ??
+        (selected === (previous(parent) || "") ? previous(child) : undefined) ??
+        (sameParent ? current[child] : "");
+      draw(childId, child, items, wanted);
+    };
+    update(false);
+    $(parentId).dataset.child = child;
+    $(parentId).onchange = () => update(true);
+  }
+  for (const name of ["priority", "report", "date"]) $(name).closest("label").hidden = !show(name);
+  for (const name of ["priority", "report"]) {
+    const items = available[name]?.length ? available[name] : name === "report" ? ["是", "否"] : [];
+    let wanted = manual[name] ?? saved[name] ?? (draft?.[name] || current[name]);
+    if (name === "report") {
+      const yes = /^(是|yes|是\s*yes|yes\s*是)$/i, no = /^(否|no|否\s*no|no\s*否)$/i;
+      const pattern = yes.test(wanted) ? yes : no.test(wanted) ? no : null;
+      if (pattern) wanted = labels(items).find(item => pattern.test(item)) || wanted;
+    }
+    draw(name, name, items, show(name) ? wanted : "");
+  }
+  $("date").value = show("date") ? edited.date ?? localDate() : "";
+  $("comment").value = edited.comment ?? draft?.comment ?? advice?.commonComment ?? "";
+  $("features").hidden = regression ? !show("feature") && !show("child") :
+    !available.feature && !available.child && !action.fields?.feature && !action.fields?.child;
+  cascade("parent", "feature", "child", "child");
+  $("regression-department").closest("label").hidden = !regression || !show("department");
+  $("regression").hidden = !regression;
+  if (regression) {
+    for (const name of releaseFields) {
+      $(name).closest("label").hidden = !show(name);
+      $(name).value = edited[name] ?? release[name] ?? "";
+    }
+    const versions = options.fixVersions?.length ? options.fixVersions : action.options.fixVersions;
+    $("versionOptions").replaceChildren(...labels(versions).map(v => new Option(v, v)));
+    for (const name of ["department", "closeType"]) {
+      const id = "regression-" + name;
+      draw(id, name, available[name], value(name));
+    }
+    $("regression-closeType").closest("label").hidden = !show("closeType");
+    $("regression-category").closest(".grid").hidden = !show("category");
+    cascade("regression-category", "category", "regression-subCategory", "subCategory");
+  }
+
+  function row(container, id, label, tag = "input") {
+    const row = document.createElement("label");
+    row.textContent = label;
+    const field = document.createElement(tag);
+    field.id = id;
+    row.append(field);
+    container.append(row);
+    return field;
+  }
+  $("extraChoices").replaceChildren();
+  action.extra = { ...action.extra, ...extra };
+  for (const [name, label] of Object.entries(action.extra)) {
+    if (regression && action.form && !options[name]) continue;
+    if (name.endsWith(":1") || (!available[name] && !saved[name])) continue;
+    row($("extraChoices"), name, label);
+    const child = name + ":1";
+    if (available[child] || saved[child] || action.options[name]?.some(Array.isArray)) {
+      action.extra[child] ||= label + "（二级）";
+      row($("extraChoices"), child, action.extra[child]);
+      cascade(name, name, child, child);
+    } else draw(name, name, available[name], value(name));
+  }
   $("review").hidden = !isReview(action);
   $("reviewFields").replaceChildren();
   if (!isReview(action)) return;
-  const saved = reviewPreferences[reviewKey()] || {};
-  const choices = { ...action.reviewOptions, ...form?.options };
-  const text = { ...(advice ? reviewText(issue, advice) : { scope: "无" }), ...previous.review };
-  const manual = new Set(previous.manual || []);
+  const text = { scope: "无", ...(advice ? reviewText(issue, advice) : {}), ...edited.review };
   const grid = document.createElement("div");
   grid.className = "grid";
   const details = document.createElement("details");
@@ -404,47 +538,21 @@ function renderReview(action, previous = {}, form = action.form) {
   summary.textContent = "查看和修改评审文本";
   details.append(summary);
   $("reviewFields").append(grid, details);
-  function drawChoice(name) {
-    const id = "review-" + name;
-    const parent = $("review-category")?.value;
-    const nested = children(action.reviewOptions?.category, parent);
-    const items = name === "subCategory" && nested.length ? nested : choices[name];
-    const wanted = manual.has(name) ? text[name] :
-      form?.current[name] || saved[name] || reviewDefaults[name];
-    draftField(id, labels(items), reviewChoice(name, items, wanted));
-    $(id).dataset.manual = String(manual.has(name));
-    $(id).onchange = () => {
-      $(id).dataset.manual = "true";
-      if (name === "category") {
-        manual.delete("subCategory");
-        drawChoice("subCategory");
-      }
-    };
-  }
   for (const [name, label] of Object.entries(reviewLabels)) {
-    const row = document.createElement("label");
-    row.textContent = label;
-    const select = name in reviewDefaults;
-    const field = document.createElement(select ? "input" : "textarea");
-    field.id = "review-" + name;
-    row.append(field);
-    (select ? grid : details).append(row);
-    if (select) drawChoice(name);
-    else {
+    const id = "review-" + name;
+    if (reviewSelects.includes(name)) {
+      if (name === "subCategory" || (!show(name) && !saved[name])) continue;
+      row(grid, id, label);
+      if (name === "category") {
+        row(grid, "review-subCategory", reviewLabels.subCategory);
+        cascade(id, name, "review-subCategory", "subCategory");
+      } else draw(id, name, available[name], value(name));
+    } else {
+      const field = row(details, id, label, "textarea");
       field.rows = name === "scope" ? 1 : 3;
       field.value = text[name] || "";
     }
   }
-}
-
-async function rememberChoices(values, filled) {
-  if (!values.manual?.length) return;
-  const key = reviewKey();
-  const saved = reviewPreferences[key] ||= {};
-  for (const name of values.manual) {
-    if (filled.includes(reviewLabels[name])) saved[name] = values.review[name];
-  }
-  await chrome.storage.local.set({ reviewPreferences });
 }
 
 function updateDraft() {
@@ -454,27 +562,7 @@ function updateDraft() {
   $("apply").disabled = $("draft").hidden = !action;
   if (!action) return;
   showAnalysis(action);
-  const draft = advice?.drafts.find(d => d.id === action.id && d.name === action.name && d.to === action.to);
-  const edited = edits.get(action.id);
-  const selected = { comment: advice?.commonComment, ...draft, ...edited };
-  renderReview(action, edited);
-  const show = name => !isReview(action) || action.fields?.[name] || action.options[name];
-  for (const name of ["priority", "report", "date"]) $(name).closest("label").hidden = !show(name);
-  draftField("priority", action.options.priority, show("priority") ? selected.priority : "");
-  $("report").value = show("report") ? selected.report || "" : "";
-  $("date").value = show("date") ? selected.date ?? dueDate(selected.days ?? null) : "";
-  $("comment").value = selected.comment || "";
-  const features = action.options.feature || [];
-  $("features").hidden = !features.length && !action.fields?.feature && !action.fields?.child && !isReview(action);
-  const [parent, child] = edited?.feature || featureDefault;
-  draftField("parent", labels(features), parent);
-  const updateChild = value => {
-    const options = children(features, $("parent").value);
-    draftField("child", labels(options.length ? options : action.options.child), value);
-  };
-  const isIot = () => $("parent").value.trim().toUpperCase() === featureDefault[0];
-  updateChild(edited?.feature ? child : isIot() ? featureDefault[1] : "");
-  $("parent").onchange = () => updateChild(isIot() ? featureDefault[1] : "");
+  renderFields(action);
   $("apply").textContent = action.screen ? "按草稿选择流程并填写 Jira" : "填写已打开的 Jira 表单";
   if (!action.screen) message("feedback", "无法确认此流程有表单。请先核实并打开「" + action.name + "」，再点击填写。无表单的流程可能立即提交。", true);
 }
@@ -485,11 +573,17 @@ function setApplying(busy) {
 }
 
 function draftValues() {
+  const regression = $("regression").hidden ? null : {};
+  if (regression) {
+    for (const field of $("draft").querySelectorAll('[id^="regression-"], #regression input, #regression textarea')) {
+      if (!field.closest("[hidden]")) regression[field.dataset.choice || field.id] = field.value.trim();
+    }
+  }
   const review = $("review").hidden ? null : Object.fromEntries(
-    Object.keys(reviewLabels).map(name => [name, $("review-" + name).value.trim()])
+    Object.keys(reviewLabels).map(name => [name, $("review-" + name)?.value.trim() || ""])
   );
   return {
-    review, manual: review ? Object.keys(reviewDefaults).filter(name => $("review-" + name).dataset.manual === "true") : [],
+    regression, review, extra: Object.fromEntries([...$("extraChoices").querySelectorAll("[data-choice]")].map(el => [el.id, el.value.trim()])),
     priority: $("priority").value.trim(), report: $("report").value, date: $("date").value,
     comment: $("comment").value.trim(), feature: $("features").hidden ? [] : [$("parent").value.trim(), $("child").value.trim()]
   };
@@ -511,7 +605,8 @@ async function apply() {
     for (let i = 0; (response.waiting || response.form) && i < 16; i++) {
       if (token !== revision) return;
       if (response.form) {
-        renderReview(action, values, response.form);
+        action.form = response.form;
+        renderFields(action);
         setApplying(true);
         Object.assign(values, draftValues());
         params.inspected = true;
@@ -525,8 +620,10 @@ async function apply() {
     if (token !== revision) return;
     if (response.waiting || response.form) throw new Error("未检测到对应表单，请手动打开后再点预填。");
     const { filled, skipped, verify = [] } = response;
-    await rememberChoices(values, filled);
-    if (token !== revision) return;
+    if (response.updatedForm) {
+      action.form = response.updatedForm;
+      renderFields(action);
+    }
     const summary = filled.length ? "已填入或匹配 " + filled.join("、") + "。" : "未改动字段。";
     const check = [...skipped, ...verify];
     message("feedback", "已选中「" + action.name + "」。" + summary + (check.length ? "请手动检查 " + check.join("、") + "。" : "") + "尚未提交。", !!check.length);
@@ -546,14 +643,14 @@ $("analyze").onclick = () => manualAnalysis(true);
 $("draft").oninput = $("draft").onchange = ({ target }) => {
   if (!draftId || !target.id) return;
   const edited = edits.get(draftId) || {};
-  if (target.id.startsWith("review-")) {
+  if (target.dataset.choice) {
+    edited.choices ||= {};
+    edited.choices[target.dataset.choice] = target.value;
+    if (target.dataset.child) edited.choices[target.dataset.child] = "";
+  } else if (target.id.startsWith("review-")) {
     const name = target.id.slice(7);
     edited.review ||= {};
     edited.review[name] = target.value;
-    if (name === "category") delete edited.review.subCategory;
-    edited.manual = Object.keys(edited.review).filter(key => key in reviewDefaults);
-  } else if (["parent", "child"].includes(target.id)) {
-    edited.feature = [$("parent").value, $("child").value];
   } else {
     edited[target.id] = target.value;
   }

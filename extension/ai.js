@@ -60,11 +60,11 @@ export function messagesFor(issue, snippets = [], targetId) {
         "用户已选定 transitions 中的 targetId。顶层 id 必须等于 targetId，顶层字段仅为该流程填写。如果证据不足或流程不合适，在 reason 说明待核实事项，不替用户换流程。",
         "comment 必须针对目标流程和当前缺陷。Analysis And Modify 写定位及修复建议，Modify Review 写评审要点并补全 review，Regression Test 写回归步骤和预期，Back 写需补充的资料，CCB Review 写变更影响与决策点。其他流程结合名称和目标状态写具体操作建议。",
         "只输出一个 JSON 对象，格式为",
-        '{"id":"字符串","analysis":"现象与可能原因，区分推测和事实","reason":"流转理由或待补信息","priority":"优先级原文","days":2,"report":"是","feature":["一级原文","二级原文"],"comment":"给处理人的排查建议与验证步骤"}。',
+        '{"id":"字符串","analysis":"现象与可能原因，区分推测和事实","reason":"流转理由或待补信息","priority":"优先级原文","report":"是","feature":["一级原文","二级原文"],"comment":"给处理人的排查建议与验证步骤"}。',
         "同一工单的各个流程共享 analysis。将随状态变化的流转判断只写在 reason 中，analysis 只写问题和代码分析。",
-        '在同一对象内额外返回 commonComment（不依赖当前状态的核查建议）和 drafts 数组。为其余可用流程分别给出适用的草稿，格式如 [{"id":"流程 ID","priority":"","days":null,"report":"","feature":[],"comment":"该流程的核查或操作建议"}]。不要假定已修复、已验证或已执行任何操作。',
+        '在同一对象内额外返回 commonComment（不依赖当前状态的核查建议）和 drafts 数组。为其余可用流程分别给出适用的草稿，格式如 [{"id":"流程 ID","priority":"","report":"","feature":[],"comment":"该流程的核查或操作建议"}]。不要假定已修复、已验证或已执行任何操作。',
         "每次都在顶层额外返回 review 对象，供后续 Modify Review 复用。字段均为简体中文字符串。changes 为建议修改内容，cause 为可能的技术原因，steps 为可操作的测试步骤，notes 为测试注意事项，risk 为预计引入风险（高、中、低及依据和影响），solution 为具体技术优化方案。证据不足请写明待核实。不要虚构合入分支、提交记录、自验结果或实际完成的修改。不要包含源码或内部路径。",
-        "priority 只使用该流程提供的选项。特性和子特性由插件固定优先选择 IOT 和 APP。days 为建议解决所需工作日整数 0 到 30，无法估计填 null。",
+        "priority 只使用该流程提供的选项。feature 留空数组，由用户选择。",
         "report 是是否需要自测报告，只用是、否或空串。不要编造进度、日期、人员或承诺。备注限 300 字，不含链接、@、标记或敏感信息。"
       ].join("\n")
     },
@@ -94,7 +94,6 @@ export function decision(text, transitions) {
   const clean = (value, limit = 100) => typeof value === "string" ? value.trim().slice(0, limit) : "";
   const draft = item => ({
     priority: clean(item.priority), report: ["是", "否"].includes(item.report) ? item.report : "",
-    days: Number.isInteger(item.days) && item.days >= 0 && item.days <= 30 ? item.days : null,
     feature: Array.isArray(item.feature) ? item.feature.slice(0, 2).map(value => clean(value)) : [],
     comment: clean(item.comment, 800)
   });
@@ -114,13 +113,7 @@ export function decision(text, transitions) {
   };
 }
 
-export function dueDate(days, start = new Date()) {
-  if (days === null) return "";
-  const date = new Date(start);
-  while (days > 0) {
-    date.setDate(date.getDate() + 1);
-    if (![0, 6].includes(date.getDay())) days--;
-  }
+export function localDate(date = new Date()) {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
     .map(n => String(n).padStart(2, "0")).join("-");
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { configuration, origins, messagesFor, decision, dueDate } from "../extension/ai.js";
+import { configuration, origins, messagesFor, decision, localDate } from "../extension/ai.js";
 import { analysisKey, workflowKey } from "../extension/analysis-cache.js";
 
 const params = { jira: "http://192.168.2.70:8080/", endpoint: "https://service.example/v1/", model: "model", key: "test" };
@@ -20,19 +20,18 @@ test("分析内容只包含允许的字段", () => {
   });
   assert.deepEqual(JSON.parse(message.content), { summary: "测试", status: "待分析", transitions: [{ id: "9", name: "分析" }] });
 });
-test("过滤虚构流程、无效日期及无效选项", () => {
-  const result = decision('{"id":"123","analysis":"测试","days":1000,"report":"xxx"}', []);
+test("过滤虚构流程、模型建议天数及无效选项", () => {
+  const result = decision('{"id":"123","analysis":"测试","days":2,"report":"xxx"}', []);
   assert.equal(result.id, "");
-  assert.equal(result.days, null);
+  assert.equal(result.days, undefined);
   assert.equal(result.report, "");
   assert.throws(() => decision("invalid", []));
   assert.equal(decision('```json\n{"id":21,"analysis":"OK"}\n```', [{ id: "21" }]).id, "21");
 });
-test("建议日期按本地时间跳过周末", () => {
-  const friday = new Date(2026, 11, 11, 23, 50);
-  assert.equal(dueDate(2, friday), "2026-12-15");
-  assert.equal(dueDate(0, friday), "2026-12-11");
-  assert.equal(dueDate(null), "");
+test("计划解决日期使用本机日历日期，周末和跨年均不顺延", () => {
+  assert.equal(localDate(new Date(2026, 11, 19, 0, 1)), "2026-12-19");
+  assert.equal(localDate(new Date(2026, 11, 20, 23, 59)), "2026-12-20");
+  assert.equal(localDate(new Date(2027, 0, 1)), "2027-01-01");
 });
 
 test("同一问题流转后复用分析，标题、描述、项目或模型变化时隔离", async () => {
@@ -56,6 +55,6 @@ test("批量草稿只接受当前可用流程，过滤非法字段", () => {
     drafts: [{ id: "2", days: 100, report: "无", comment: "回归" }, { id: "3", comment: "忽略" }]
   }), [{ id: "1" }, { id: "2" }]);
   assert.deepEqual(result.drafts.map(d => d.comment), ["定位", "回归"]);
-  assert.equal(result.drafts[1].days, null);
+  assert.equal(result.drafts[1].days, undefined);
   assert.equal(result.drafts[1].report, "");
 });

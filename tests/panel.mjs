@@ -6,7 +6,7 @@ import { jiraPage } from "../extension/jira.js";
 const { chromium } = createRequire(import.meta.url)("playwright-core");
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
-  const context = await browser.newContext({ viewport: { width: 380, height: 850 } });
+  const context = await browser.newContext({ viewport: { width: 380, height: 850 }, timezoneId: "Asia/Shanghai" });
   const jira = await context.newPage();
   const panel = await context.newPage();
   const jiraUrl = "https://jira.example/projects/TEST/issues/TEST-8";
@@ -19,7 +19,7 @@ try {
     const url = new URL(req.url());
     if (url.origin === "https://panel.example") {
       const file = url.pathname.slice(1);
-      if (!["panel.html", "panel.css", "panel.js", "ai.js", "jira.js", "project.js", "analysis-cache.js", "review.js"].includes(file)) return route.abort();
+      if (!["panel.html", "panel.css", "panel.js", "ai.js", "jira.js", "project.js", "analysis-cache.js", "review.js", "choices.js"].includes(file)) return route.abort();
       return route.fulfill({
         body: await readFile(new URL("../extension/" + file, import.meta.url)),
         contentType: file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html"
@@ -29,9 +29,10 @@ try {
       assert.equal(req.method(), "GET");
       if (moved && url.pathname.endsWith("/transitions")) return route.fulfill({ json: { transitions: [
         { id: "41", name: "Regression Test", to: { name: "测试人员回归测试" }, fields: {
-          fixVersions: { name: "合入的版本", operations: ["set", "add", "remove"] },
+          fixVersions: { name: "合入的版本", required: true, operations: ["set", "add", "remove"],
+            allowedValues: [{ name: "APP 1.1" }, { name: "APP 1.10" }] },
           customfield_10140: { name: "合入硬件版本", operations: ["set"] },
-          customfield_11417: { name: "正式版本自测结果", operations: ["set"] }
+          customfield_11417: { name: "正式版本自测结果", required: true, operations: ["set"] }
         } },
         { id: "51", name: "CCB Review", fields: {
           comment: { name: "备注", operations: ["set"] },
@@ -52,14 +53,27 @@ try {
         } },
         { id: "41", name: "Regression Test", to: { name: "测试人员回归测试" }, fields: {
           priority: { name: "优先级", allowedValues: [{ name: "中" }, { name: "高" }] },
+          customfield_10120: { name: "问题责任部门", required: true, allowedValues: [{ value: "研发部" }, { value: "测试部" }] },
+          customfield_10128: { name: "缺陷分类", required: true, allowedValues: [
+            { value: "硬件", children: [{ value: "电源" }] },
+            { value: "软件", children: [{ value: "网络" }, { value: "显示" }] }
+          ] },
+          customfield_77: { name: "关闭类型", required: true, allowedValues: [{ value: "已修复" }, { value: "重复" }] },
           customfield_7: { name: "特性", allowedValues: [
             { value: "设备", children: [{ value: "升级" }] }, { value: "App", children: [{ value: "权限" }] },
             { value: "IOT", children: [...Array.from({ length: 50 }, (_, i) => ({ value: "other" + i })), { value: "APP" }] }
           ] },
           customfield_8: { name: "计划解决日期" },
-          customfield_9: { name: "是否需要自测报告" }
+          customfield_9: { name: "是否需要自测报告" },
+          customfield_10: { name: "验证方式", required: true, allowedValues: [{ value: "自动" }, { value: "手动" }] }
         } }
       ] } });
+      if (url.search === "?fields=status,updated") return route.fulfill({
+        headers: { "Access-Control-Allow-Origin": "https://panel.example", "Access-Control-Allow-Credentials": "true" },
+        json: { key: url.pathname.split("/").pop(), id: "88", fields: {
+          status: { name: url.pathname.endsWith("TEST-9") ? "审核人员审核" : "测试人员回归测试" }
+        } }
+      });
       if (url.pathname.startsWith("/rest/")) return route.fulfill({
         json: { id: "88", key: url.pathname.split("/").pop(), fields: { description: "转移后仍可操作", priority: { name: "中" } } }
       });
@@ -82,7 +96,12 @@ try {
     return route.abort();
   });
   await jira.goto(jiraUrl);
+  await jira.exposeFunction("sendSubmission", message => panel.evaluate(async data => {
+    const { recordSubmission } = await import("./choices.js");
+    return recordSubmission(data, { url: "https://jira.example/browse/TEST-9", tab: { id: 1 }, frameId: 0 });
+  }, message));
   await jira.evaluate(() => {
+    window.chrome.runtime = { sendMessage: window.sendSubmission };
     window.submits = 0;
     document.addEventListener("submit", e => { e.preventDefault(); window.submits++; });
     document.querySelector("a").onclick = event => {
@@ -127,12 +146,19 @@ try {
         set: async data => { sessionStorage.cache = JSON.stringify({ ...JSON.parse(sessionStorage.cache || "{}"), ...data }); },
         clear: async () => sessionStorage.removeItem("cache")
       }, local: {
+        onChanged: { addListener() {} },
+        remove: async keys => {
+          const settings = JSON.parse(localStorage.getItem("settings") || "{}");
+          for (const key of keys) delete settings[key];
+          localStorage.setItem("settings", JSON.stringify(settings));
+        },
         get: async () => JSON.parse(localStorage.getItem("settings") || "{}"),
         set: async data => localStorage.setItem("settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("settings") || "{}"), ...data }))
       } }
     });
   }, jiraUrl);
   panel.setDefaultTimeout(6000);
+  await panel.clock.setFixedTime(new Date("2026-12-18T23:59:00+08:00"));
   await panel.goto("https://panel.example/panel.html");
   await panel.fill("#jira", "https://jira.example");
   await panel.fill("#endpoint", "https://model.example/v1");
@@ -147,9 +173,16 @@ try {
   await panel.evaluate(() => document.querySelector("#analyze").click());
   await panel.selectOption("#action", "121");
   assert.ok(await panel.isVisible("#analyze"));
-  assert.equal(await panel.inputValue("#review-method"), "优化");
+  assert.ok(await panel.isHidden("#regression-department"));
+  assert.ok(await panel.isHidden("#regression"));
+  assert.equal(await panel.inputValue("#review-method"), "");
+  assert.equal(await panel.inputValue("#review-scope"), "无");
   await panel.selectOption("#action", "41");
   assert.ok(await panel.isVisible("#analyze"));
+  assert.equal(await panel.inputValue("#date"), "2026-12-18");
+  await panel.clock.setFixedTime(new Date("2026-12-19T00:01:00+08:00"));
+  await panel.waitForFunction(() => document.querySelector("#date").value === "2026-12-19");
+  await panel.fill("#date", "2026-12-25");
   assert.equal(calls.length, 0);
   await panel.selectOption("#action", "21");
   await panel.waitForSelector("#analyze");
@@ -157,6 +190,9 @@ try {
   await panel.click("#analyze");
   await panel.waitForSelector("#insight");
   assert.equal(await panel.inputValue("#action"), "21");
+  assert.equal(await panel.inputValue("#date"), "2026-12-19");
+  await panel.selectOption("#action", "41");
+  assert.equal(await panel.inputValue("#date"), "2026-12-25");
   assert.equal(calls.length, 1);
   assert.ok(!JSON.stringify(calls).includes("mock-key"));
   assert.equal(await panel.locator("#draft #apply").innerText(), "按草稿选择流程并填写 Jira");
@@ -170,7 +206,7 @@ try {
   assert.equal(await jira.inputValue("#assignee"), "当前用户");
   assert.equal(await jira.inputValue("#priority"), "高");
   assert.equal(await jira.inputValue("#report"), "是");
-  assert.match(await jira.inputValue("#due"), /^\d{4}\/\d{2}\/\d{2}$/);
+  assert.equal(await jira.inputValue("#due"), "2026/12/19");
   assert.equal(await jira.frameLocator("iframe").locator("body").innerText(), "核对转移后的权限。");
   await jira.fill("#due", "2027/01/01");
   await panel.fill("#comment", "替换尝试");
@@ -236,8 +272,8 @@ try {
   assert.deepEqual(JSON.parse(calls[1].messages[1].content), preview);
   await panel.fill("#comment", "我的定位草稿");
   await panel.selectOption("#action", "41");
-  assert.equal(await panel.inputValue("#parent"), "IOT");
-  assert.equal(await panel.inputValue("#child"), "APP");
+  assert.equal(await panel.inputValue("#parent"), "");
+  assert.equal(await panel.inputValue("#child"), "");
   assert.equal(await panel.inputValue("#comment"), "回归转移前后两个账号的权限。");
   await panel.selectOption("#action", "21");
   assert.equal(await panel.inputValue("#comment"), "我的定位草稿");
@@ -258,8 +294,22 @@ try {
   assert.equal(await panel.locator('#action option[value="21"]').count(), 0);
   await panel.selectOption("#action", "41");
   assert.equal(await panel.inputValue("#comment"), "回归转移前后两个账号的权限。");
-  // Jira Server omits hasScreen and returns only fields outside the draft.
+  // The same transition id now has a different screen, even before opening Jira.
   assert.equal(await panel.innerText("#apply"), "按草稿选择流程并填写 Jira");
+  const releaseForm = async () => {
+    assert.deepEqual(await panel.locator("#draft label:visible").evaluateAll(rows =>
+      rows.map(row => row.firstChild.textContent.trim())), ["合入的版本", "合入硬件版本", "正式版本自测结果", "备注"]);
+  };
+  await releaseForm();
+  assert.equal(await panel.inputValue("#releaseTest"), "");
+  assert.deepEqual(await panel.locator("#versionOptions option").allTextContents(), ["APP 1.1", "APP 1.10"]);
+  await panel.fill("#fixVersions", "APP 1.1");
+  await panel.fill("#hardwareVersion", "EB1");
+  await panel.fill("#releaseTest", "重新配网通过");
+  await panel.selectOption("#action", "51");
+  assert.ok(await panel.isHidden("#releaseTest"));
+  await panel.selectOption("#action", "41");
+  assert.equal(await panel.inputValue("#hardwareVersion"), "EB1");
   await jira.evaluate(() => {
     document.body.insertAdjacentHTML("beforeend", `
       <button id="opsbar-transitions_more">评审中</button>
@@ -274,15 +324,30 @@ try {
       document.body.insertAdjacentHTML("beforeend", `
         <div id="workflow-transition-41-dialog" class="jira-dialog"><h2>Regression Test</h2><form>
           <input name="id" type="hidden" value="88"><input name="action" type="hidden" value="41">
-          <textarea id="customfield_11417">已有实测记录</textarea>
+          <select multiple hidden name="fixVersions"><option value="90">APP 1.10</option><option value="91">APP 1.1</option></select>
+          <input id="fixVersions-textarea"><input id="customfield_10140">
+          <textarea id="customfield_11417">【正式版本自测结果】OK</textarea>
           <textarea id="comment"></textarea><button type="submit">Regression Test</button>
         </form></div>`);
     };
   });
   await panel.click("#apply");
   await panel.getByText(/已选中「Regression Test」。.*尚未提交/).waitFor();
+  await releaseForm();
+  assert.equal(await jira.inputValue("[name=fixVersions]"), "91");
+  assert.equal(await jira.inputValue("#fixVersions-textarea"), "");
+  assert.equal(await jira.inputValue("#customfield_10140"), "EB1");
   assert.equal(await jira.inputValue("#comment"), "回归转移前后两个账号的权限。");
-  assert.equal(await jira.inputValue("#customfield_11417"), "已有实测记录");
+  assert.equal(await jira.inputValue("#customfield_11417"), "【正式版本自测结果】OK");
+  assert.match(await panel.innerText("#feedback"), /手动检查 正式版本自测结果/);
+  await jira.fill("#customfield_11417", "");
+  await panel.fill("#fixVersions", "APP 1.10");
+  await panel.fill("#hardwareVersion", "EB2");
+  await panel.click("#apply");
+  await panel.getByText(/请手动检查 合入的版本、合入硬件版本/).waitFor();
+  assert.equal(await jira.inputValue("[name=fixVersions]"), "91");
+  assert.equal(await jira.inputValue("#customfield_10140"), "EB1");
+  assert.equal(await jira.inputValue("#customfield_11417"), "重新配网通过");
   assert.equal(await jira.evaluate(() => window.submits), 0);
   await jira.evaluate(() => {
     document.querySelector("#workflow-transition-41-dialog").remove();
@@ -334,14 +399,24 @@ try {
           '<div id="workflow-transition-dialog"><h2>Regression Test</h2><form>',
           '<input name="action" type="hidden" value="41"><input name="id" type="hidden" value="88">',
           '<select id="priority"><option>高</option><option>中</option></select>',
+          '<select name="customfield_10120"><option value="-1">无</option><option>研发部</option><option>测试部</option></select>',
+          '<select name="customfield_10128"><option value="-1">无</option><option>软件</option><option>硬件</option></select>',
+          '<select name="customfield_10128:1"><option value="-1">无</option></select>',
+          '<select name="customfield_77"><option value="-1">无</option><option>已修复</option><option>重复</option></select>',
           '<select name="customfield_7"><option>无</option><option>App</option></select>',
           '<select name="customfield_7:1"><option>无</option></select>',
           '<input name="customfield_8" type="text">',
           '<select name="customfield_9"><option>无</option><option>是 Yes</option></select>',
+          '<select name="customfield_10"><option value="-1">无</option><option>手动</option><option>自动</option></select>',
           '<textarea name="comment"></textarea><button type="submit">提交</button></form></div>'
         ].join(""));
         document.querySelector("[name=customfield_7]").onchange = () => {
           setTimeout(() => document.querySelector('[name="customfield_7:1"]').add(new Option("权限")), 150);
+        };
+        document.querySelector("[name=customfield_10128]").onchange = event => {
+          const child = document.querySelector('[name="customfield_10128:1"]');
+          const values = event.target.value === "软件" ? ["网络", "显示"] : ["电源"];
+          setTimeout(() => child.replaceChildren(new Option("无", "-1"), ...values.map(v => new Option(v))), 120);
         };
       };
     };
@@ -349,11 +424,21 @@ try {
   await panel.selectOption("#action", "41");
   await panel.selectOption("#priority", "中");
   await panel.selectOption("#report", "是");
+  assert.equal(await panel.locator("#extraChoices select").count(), 1);
+  assert.equal(await panel.inputValue("#regression-department"), "");
+  await panel.selectOption("#regression-department", "研发部");
+  await panel.selectOption("#regression-category", "硬件");
+  await panel.selectOption("#regression-subCategory", "电源");
+  await panel.selectOption("#regression-category", "软件");
+  assert.equal(await panel.inputValue("#regression-subCategory"), "");
+  await panel.selectOption("#regression-subCategory", "网络");
+  await panel.selectOption("#regression-closeType", "已修复");
   await panel.selectOption("#parent", "设备");
   await panel.selectOption("#child", "升级");
   await panel.selectOption("#parent", "App");
   assert.equal(await panel.inputValue("#child"), "");
   await panel.selectOption("#child", "权限");
+  await panel.selectOption("#customfield_10", "手动");
   await panel.fill("#date", "2026-12-16");
   await panel.fill("#comment", "按草稿回归验证权限转移。");
   if (process.env.PANEL_SCREENSHOT) await panel.locator("#result section").last().screenshot({ path: process.env.PANEL_SCREENSHOT });
@@ -365,6 +450,11 @@ try {
   assert.equal(await jira.inputValue('[name="customfield_7:1"]'), "权限");
   assert.equal(await jira.inputValue("[name=customfield_8]"), "2026/12/16");
   assert.equal(await jira.inputValue("[name=customfield_9]"), "是 Yes");
+  assert.equal(await jira.inputValue("[name=customfield_10]"), "手动");
+  assert.equal(await jira.inputValue("[name=customfield_10120]"), "研发部");
+  assert.equal(await jira.inputValue("[name=customfield_10128]"), "软件");
+  assert.equal(await jira.inputValue('[name="customfield_10128:1"]'), "网络");
+  assert.equal(await jira.inputValue("[name=customfield_77]"), "已修复");
   assert.equal(await jira.inputValue("[name=comment]"), "按草稿回归验证权限转移。");
   assert.equal(await jira.evaluate(() => window.submits), 0);
   await panel.selectOption("#action", "21");
@@ -422,8 +512,17 @@ try {
   await panel.waitForSelector("#review:not([hidden])");
   if (process.env.REVIEW_SCREENSHOT) await panel.locator("#result section").last().screenshot({ path: process.env.REVIEW_SCREENSHOT });
   assert.equal(await panel.inputValue("#action"), "121");
-  assert.equal(await panel.inputValue("#review-method"), "优化");
-  assert.equal(await panel.inputValue("#review-department"), "AI研究院 Al Research");
+  assert.equal(await panel.inputValue("#review-method"), "");
+  assert.equal(await panel.inputValue("#review-department"), "");
+  assert.equal(await panel.inputValue("#parent"), "");
+  await panel.selectOption("#parent", "IOT");
+  await panel.selectOption("#child", "APP");
+  await panel.selectOption("#review-category", "软件问题 SoftwareIssue");
+  await panel.selectOption("#review-subCategory", "数据业务 Data Service");
+  await panel.selectOption("#review-method", "优化");
+  await panel.selectOption("#review-department", "AI研究院 Al Research");
+  await panel.selectOption("#review-domain", "软件 SoftWare");
+  await panel.selectOption("#review-module", "Fibocom-APP");
   await panel.click("#apply");
   await panel.getByText(/已选中「Modify Review」。.*尚未提交/).waitFor();
   const readField = id => jira.inputValue('[name="customfield_' + id + '"]');
@@ -437,16 +536,48 @@ try {
   assert.match(await readField(10133), /实测结果】：待填写/);
   assert.match(await readField(11413), /权限缓存/);
   await jira.fill("#customfield_11413", "已核实的原因");
+  await jira.fill("#customfield_10136", "影响设备列表");
   await panel.selectOption("#review-method", "修正");
   await panel.click("#apply");
   await panel.getByText(/已选中「Modify Review」。.*尚未提交/).waitFor();
   assert.equal(await readField(11413), "已核实的原因");
+  assert.equal(await readField(10136), "影响设备列表");
   assert.equal(await readField(11233), "修正");
-  await jira.evaluate(() => document.querySelector("#workflow-transition-121-dialog").remove());
+  const storedChoices = () => panel.evaluate(() => Object.entries(JSON.parse(localStorage.settings))
+    .filter(([key]) => key.startsWith("choices:")).map(([, choices]) => choices));
+  assert.deepEqual(await storedChoices(), []);
+  assert.equal(await jira.evaluate(() => window.submits), 0);
+  await jira.selectOption("#customfield_11233", "优化");
+  await jira.selectOption("#customfield_10132", "Other");
+  await jira.evaluate(() => {
+    const dialog = document.querySelector("#workflow-transition-121-dialog");
+    dialog.querySelector("form").requestSubmit();
+    dialog.remove();
+  });
+  await panel.waitForFunction(() => localStorage.settings.includes("choices:"));
+  assert.deepEqual(await storedChoices(), [{
+    stage: "TR3-S1", department: "AI研究院 Al Research", domain: "软件 SoftWare",
+    feature: "IOT", child: "APP", category: "软件问题 SoftwareIssue", subCategory: "数据业务 Data Service",
+    module: "Other", method: "优化"
+  }]);
+  await jira.evaluate(() => {
+    history.replaceState({}, "", "/browse/TEST-10");
+    document.querySelector("#key-val").textContent = "TEST-10";
+  });
   await panel.reload();
   await panel.waitForSelector("#result");
   await panel.selectOption("#action", "121");
-  assert.equal(await panel.inputValue("#review-method"), "修正");
+  assert.equal(await panel.inputValue("#review-method"), "优化");
+  assert.equal(await panel.inputValue("#review-module"), "Other");
+  assert.equal(await panel.inputValue("#parent"), "IOT");
+  assert.equal(await panel.inputValue("#child"), "APP");
+  assert.equal(await panel.inputValue("#review-subCategory"), "数据业务 Data Service");
+  assert.equal(await panel.inputValue("#review-cause"), "");
+  assert.equal(await panel.inputValue("#review-scope"), "无");
+  await panel.click("#reviewFields summary");
+  await panel.fill("#review-scope", "影响权限同步");
+  await panel.selectOption("#action", "41");
+  assert.equal(await panel.inputValue("#parent"), "");
   assert.equal(calls.length, 4);
   for (const id of ["121", "41", "31"]) {
     await panel.selectOption("#action", id);
@@ -457,7 +588,8 @@ try {
     assert.equal(await panel.inputValue("#action"), id);
     assert.equal(await panel.inputValue("#comment"), "当前流程 " + id);
     if (id === "121") {
-      assert.equal(await panel.inputValue("#review-method"), "修正");
+      assert.equal(await panel.inputValue("#review-method"), "优化");
+      assert.equal(await panel.inputValue("#review-scope"), "影响权限同步");
       assert.match(await panel.inputValue("#review-tests"), /重新登录/);
     }
     if (id === "41") {
@@ -468,9 +600,127 @@ try {
   await panel.selectOption("#action", "41");
   assert.equal(await panel.inputValue("#comment"), "当前流程 41");
   assert.equal(calls.length, 7);
-  assert.equal(await jira.evaluate(() => window.submits), 0);
+  assert.equal(await jira.evaluate(() => window.submits), 1);
+  // The final choices made in Jira win over the panel draft, including a
+  // required select with no built-in mapping. Use a real click + submit pair.
+  await jira.evaluate(() => document.querySelector(".aui-dropdown2").remove());
+  await panel.click("#apply");
+  await panel.getByText(/已选中「Regression Test」。.*尚未提交/).waitFor();
+  await jira.selectOption("#priority", "中");
+  await jira.selectOption("[name=customfield_7]", "App");
+  await jira.selectOption('[name="customfield_7:1"]', "权限");
+  await jira.selectOption("[name=customfield_10]", "自动");
+  await jira.selectOption("[name=customfield_10120]", "测试部");
+  await jira.selectOption("[name=customfield_10128]", "软件");
+  await jira.selectOption('[name="customfield_10128:1"]', "显示");
+  await jira.selectOption("[name=customfield_77]", "重复");
+  await jira.click("button[type=submit]");
+  await panel.waitForFunction(() => localStorage.settings.includes("customfield_10"));
+  assert.equal((await storedChoices()).length, 2);
+  await jira.evaluate(() => {
+    document.querySelector("#workflow-transition-dialog").remove();
+    document.querySelector(".aui-dropdown2").remove();
+    history.replaceState({}, "", "/browse/TEST-11");
+    document.querySelector("#key-val").textContent = "TEST-11";
+  });
+  await panel.reload();
+  await panel.waitForSelector("#result");
+  await panel.selectOption("#action", "41");
+  assert.equal(await panel.inputValue("#priority"), "中");
+  assert.equal(await panel.inputValue("#report"), "是");
+  assert.equal(await panel.inputValue("#parent"), "App");
+  assert.equal(await panel.inputValue("#child"), "权限");
+  assert.equal(await panel.inputValue("#customfield_10"), "自动");
+  assert.equal(await panel.inputValue("#regression-department"), "测试部");
+  assert.equal(await panel.inputValue("#regression-category"), "软件");
+  assert.equal(await panel.inputValue("#regression-subCategory"), "显示");
+  assert.equal(await panel.inputValue("#regression-closeType"), "重复");
+  assert.equal(await panel.inputValue("#date"), "2026-12-19");
+  assert.equal(await panel.inputValue("#comment"), "");
+  await panel.click("#apply");
+  await panel.getByText(/已选中「Regression Test」。.*尚未提交/).waitFor();
+  assert.equal(await jira.inputValue("#priority"), "中");
+  assert.equal(await jira.inputValue('[name="customfield_7:1"]'), "权限");
+  assert.equal(await jira.inputValue("[name=customfield_10]"), "自动");
+  assert.equal(await jira.inputValue("[name=customfield_10120]"), "测试部");
+  assert.equal(await jira.inputValue('[name="customfield_10128:1"]'), "显示");
+  assert.equal(await jira.inputValue("[name=customfield_77]"), "重复");
+  // Another project's category form can also be discovered by label alone.
+  moved = true;
+  await jira.evaluate(() => {
+    const form = document.querySelector("#workflow-transition-dialog form");
+    form.innerHTML = '<input type="hidden" name="action" value="41"><textarea id="comment"></textarea>';
+    const add = (title, id, choices) => {
+      const row = document.createElement("div");
+      row.className = "field-group";
+      row.innerHTML = "<label>" + title + "</label>";
+      form.append(row);
+      return choices.map((items, index) => {
+        const select = document.createElement("select");
+        select.name = "customfield_" + id + (index ? ":1" : "");
+        select.add(new Option("无", "-1"));
+        for (const value of items) select.add(new Option(value));
+        row.append(select);
+        return select;
+      });
+    };
+    add("问题责任部门*", 81, [["研发部", "测试部"]]);
+    add("特性", 82, [["App"], ["权限"]]);
+    const [category, child] = add("缺陷分类*", 83, [["软件", "硬件"], []]);
+    category.onchange = () => setTimeout(() => child.replaceChildren(new Option("无", "-1"),
+      new Option(category.value === "软件" ? "显示" : "电源")), 120);
+    add("关闭类型*", 84, [["已修复", "重复"]]);
+  });
+  await panel.click("#refresh");
+  await panel.waitForSelector("select#regression-closeType");
+  assert.ok(await panel.isHidden("#fixVersions"));
+  for (const id of ["priority", "report", "date", "review"]) assert.ok(await panel.isHidden("#" + id));
+  assert.equal(await panel.locator("#extraChoices select").count(), 0);
+  await panel.selectOption("#regression-category", "硬件");
+  await panel.click("#apply");
+  await panel.getByText(/已选中「Regression Test」。.*尚未提交/).waitFor();
+  await panel.selectOption("#regression-subCategory", "电源");
+  await panel.click("#apply");
+  await panel.getByText(/已选中「Regression Test」。.*尚未提交/).waitFor();
+  assert.equal(await jira.inputValue("[name=customfield_81]"), "测试部");
+  assert.equal(await jira.inputValue('[name="customfield_82:1"]'), "权限");
+  assert.equal(await jira.inputValue('[name="customfield_83:1"]'), "电源");
+  assert.equal(await jira.inputValue("[name=customfield_84]"), "重复");
+  assert.equal(await jira.evaluate(() => window.submits), 2);
+  // A manually opened form takes precedence over stale REST fields and saved choices.
+  moved = false;
+  await jira.evaluate(() => document.querySelector("#workflow-transition-dialog").remove());
+  await panel.click("#refresh");
+  await panel.waitForSelector("#result");
+  await panel.selectOption("#action", "41");
+  await panel.fill("#comment", "保留我的备注");
+  await jira.evaluate(() => document.body.insertAdjacentHTML("beforeend", `
+    <div id="workflow-transition-41-dialog"><h2>Regression Test</h2><form>
+      <div class="field-group"><label>合入的版本*</label><input id="fixVersions-textarea"></div>
+      <div class="field-group"><label>合入硬件版本</label><input id="hw"></div>
+      <div class="field-group"><label>正式版本自测结果*</label><textarea id="result">【正式版本自测结果】OK</textarea></div>
+      <textarea id="comment"></textarea>
+    </form></div>`));
+  await panel.waitForSelector("#releaseTest");
+  await releaseForm();
+  assert.equal(await panel.inputValue("#comment"), "保留我的备注");
+  assert.equal(await panel.inputValue("#hardwareVersion"), "");
+  assert.equal(await panel.inputValue("#releaseTest"), "【正式版本自测结果】OK");
+  if (process.env.REGRESSION_SCREENSHOT) await panel.locator("#draft").screenshot({ path: process.env.REGRESSION_SCREENSHOT });
+  await panel.fill("#fixVersions", "不存在的版本");
+  await panel.click("#apply");
+  await panel.getByText(/请手动检查 合入的版本/).waitFor();
+  assert.doesNotMatch(await panel.innerText("#feedback"), /问题责任部门|缺陷分类|关闭类型|特性|验证方式/);
+  assert.equal(await jira.inputValue("#fixVersions-textarea"), "");
+  assert.equal(await jira.inputValue("#comment"), "保留我的备注");
+  assert.equal(await jira.evaluate(() => window.submits), 2);
+  panel.once("dialog", dialog => dialog.accept());
+  await panel.click("#setup");
+  await panel.click("#clear");
+  await panel.waitForSelector("#clear", { state: "hidden" });
+  assert.deepEqual(await storedChoices(), []);
   assert.deepEqual(errors, []);
-  console.log("PASS: manual per-transition analysis, preserved edits, preview, caching, project scope, IOT/APP, Modify Review and no submission");
+  console.log("PASS: analysis, edits, preview, caching, project scope, dynamic choices, confirmed submissions and clearing history");
 } finally {
   await browser.close();
 }

@@ -1,5 +1,13 @@
+import { recordSubmission } from "./choices.js";
+
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== "workflow-submit") return;
+  recordSubmission(message, sender).then(saved => respond(!!saved), () => respond(false));
+  return true;
+});
 
 const imageData = {};
 for (const size of [16, 32, 48]) {
