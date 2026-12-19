@@ -1,12 +1,21 @@
 {
   "manifest_version": 3,
-  "name": "Jira 择流 · AI 助手",
-  "version": "1.7.3",
-  "description": "结合本地项目代码分析当前 Jira 问题，推荐可用流程，并在确认后预填流转表单。",
+  "name": "工作助手 · JIRA & TUYA",
+  "version": "1.8.0",
+  "description": "集成 Jira 择流 AI 助手与涂鸦设备查找、设备日志快捷查询。",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "scripting", "storage"],
+  "host_permissions": [
+    "https://platform.tuya.com/*",
+    "https://us.platform.tuya.com/*",
+    "https://ue.platform.tuya.com/*",
+    "https://eu.platform.tuya.com/*",
+    "https://we.platform.tuya.com/*",
+    "https://india.platform.tuya.com/*",
+    "https://sg.platform.tuya.com/*"
+  ],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "background": { "service_worker": "worker.js", "type": "module" },
-  "action": { "default_title": "打开 Jira 择流" },
+  "action": { "default_title": "打开工作助手" },
   "side_panel": { "default_path": "panel.html" }
 }

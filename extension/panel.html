@@ -3,146 +3,201 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Jira 择流</title>
+  <title>工作助手</title>
   <link rel="stylesheet" href="panel.css">
   <script type="module" src="panel.js"></script>
 </head>
 <body>
   <header>
     <svg class="brand" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#115d55"/><path d="m7 16 6 6 11-12" stroke="#b8f6d2" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <h1>Jira 择流</h1>
+    <h1 id="title">Jira 择流</h1>
     <span id="mode">手动分析</span>
     <button id="refresh" class="icon" title="重新读取当前问题" aria-label="重新读取当前问题">
       <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>
     </button>
-    <button id="setup" class="icon" title="连接设置" aria-label="连接设置">
+    <button id="setup" class="icon" type="button" aria-controls="settingsView" aria-expanded="false">
       <svg viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h9m4 0h3"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg>
+      <span id="setupLabel">设置</span>
     </button>
   </header>
+  <nav id="mainTabs" class="tabs" role="tablist" aria-label="主功能切换">
+    <button id="tab-jira" type="button" role="tab" aria-selected="true" aria-controls="jiraView" class="tab">JIRA</button>
+    <button id="tab-tuya" type="button" role="tab" aria-selected="false" aria-controls="tuyaView" class="tab">TUYA</button>
+  </nav>
   <main>
-    <form id="settings" hidden>
-      <h2>连接设置</h2>
-      <p>使用当前浏览器的 Jira 登录状态。保存时仅申请以下两个站点的访问权限。</p>
-      <section>
-        <label>Jira 根地址<input type="url" id="jira" value="http://192.168.2.70:8080" required></label>
-        <label>AI 接口地址<input type="url" id="endpoint" placeholder="https://api.example.com/v1" required></label>
-        <small>支持 OpenAI 兼容的 Chat Completions 接口，可填 Base URL 或完整路径。</small>
-        <label>模型名称<input id="model" placeholder="服务商提供的模型 ID" required></label>
-        <label>API Key<input id="key" type="password" autocomplete="off" required placeholder="输入服务商密钥"></label>
-        <small>密钥保存在本机扩展存储中，未加密，不同步。</small>
-      </section>
-      <section>
-        <h3>项目路径（可选）</h3>
-        <div class="row project">
-          <strong id="folder">未选择项目</strong>
-          <button id="choose" type="button">选择文件夹</button>
-          <button id="forget" type="button" hidden>移除</button>
-        </div>
-        <small>选择本机项目根目录并授予只读权限。Chrome 只显示文件夹名称。</small>
-        <div id="projectOptions" hidden>
-          <label>检索子路径<input id="projectPath" placeholder="例如 module_launcher/src，留空检索整个项目" autocomplete="off"></label>
-          <p>分析时会将匹配的源码片段、相对路径及行号发送给所填 AI 服务。仅选择允许共享的项目。</p>
-        </div>
-        <p id="projectNotice" role="status"></p>
-      </section>
-      <section>
-        <h3>手动 AI 分析</h3>
-        <p>选定任一流程后，点击「AI 分析」才会发送工单信息及匹配的源码，并补全当前草稿。切换问题和流程不会发起分析。</p>
-      </section>
-      <button class="primary" type="submit">保存并授权</button>
-      <div class="row">
-        <button type="button" id="test">测试 AI 连接</button>
-        <button type="button" id="cancel">返回</button>
-        <button type="button" id="clear">清除配置</button>
-      </div>
-      <p id="configNotice" role="status"></p>
-    </form>
-
-    <div id="home" hidden>
-      <div id="empty">
-        <svg viewBox="0 0 76 76" aria-hidden="true">
-          <circle cx="38" cy="38" r="37" fill="#e0f1e9"/>
-          <g stroke="#14685c" stroke-width="2.5" fill="white" stroke-linejoin="round" stroke-linecap="round">
-            <rect x="21" y="17" width="34" height="42" rx="6"/>
-            <path d="M30 28h16M30 36h10M30 44h6"/>
-            <circle cx="51" cy="49" r="10" fill="#b8f6d2"/><path d="m58 56 6 6"/>
-          </g>
-        </svg>
-        <h2>等待 Jira 问题</h2>
-        <p id="waiting">请在已配置的 Jira 站点打开问题详情。</p>
-      </div>
-      <div id="active" hidden>
+    <div id="settingsView" hidden>
+      <nav class="segments" role="tablist" aria-label="模块设置">
+        <button id="settings-jira" type="button" role="tab" aria-controls="settings">JIRA 连接</button>
+        <button id="settings-tuya" type="button" role="tab" aria-controls="tuyaSettings">TUYA 偏好</button>
+      </nav>
+      <form id="settings" role="tabpanel" aria-labelledby="settings-jira">
+        <p>使用当前浏览器的 Jira 登录状态。保存时仅申请以下两个站点的访问权限。</p>
         <section>
-          <div class="row meta"><strong id="issueKey"></strong><span id="status"></span></div>
-          <h2 id="summary"></h2>
+          <label>Jira 根地址<input type="url" id="jira" value="http://192.168.2.70:8080" required></label>
+          <label>AI 接口地址<input type="url" id="endpoint" placeholder="https://api.example.com/v1" required></label>
+          <small>支持 OpenAI 兼容的 Chat Completions 接口，可填 Base URL 或完整路径。</small>
+          <label>模型名称<input id="model" placeholder="服务商提供的模型 ID" required></label>
+          <label>API Key<input id="key" type="password" autocomplete="off" required placeholder="输入服务商密钥"></label>
+          <small>密钥保存在本机扩展存储中，未加密，不同步。</small>
         </section>
-        <p id="notice" role="status"></p>
-        <div id="result" hidden>
+        <section>
+          <h3>项目路径（可选）</h3>
+          <div class="row project">
+            <strong id="folder">未选择项目</strong>
+            <button id="choose" type="button">选择文件夹</button>
+            <button id="forget" type="button" hidden>移除</button>
+          </div>
+          <small>选择本机项目根目录并授予只读权限。Chrome 只显示文件夹名称。</small>
+          <div id="projectOptions" hidden>
+            <label>检索子路径<input id="projectPath" placeholder="例如 module_launcher/src，留空检索整个项目" autocomplete="off"></label>
+            <p>分析时会将匹配的源码片段、相对路径及行号发送给所填 AI 服务。仅选择允许共享的项目。</p>
+          </div>
+          <p id="projectNotice" role="status"></p>
+        </section>
+        <section>
+          <h3>手动 AI 分析</h3>
+          <p>选定任一流程后，点击「AI 分析」才会发送工单信息及匹配的源码，并补全当前草稿。切换问题和流程不会发起分析。</p>
+        </section>
+        <button class="primary" type="submit">保存并授权</button>
+        <div class="row">
+          <button type="button" id="test">测试 AI 连接</button>
+          <button type="button" id="clear">清除配置</button>
+        </div>
+        <p id="configNotice" role="status"></p>
+      </form>
+
+      <form id="tuyaSettings" role="tabpanel" aria-labelledby="settings-tuya" hidden>
+        <section>
+          <h3>查询偏好</h3>
+          <small>两个页面分别记住上次选择，也可以在这里统一调整。</small>
+          <label>设备查找数据中心<select id="prefDeviceCenter"></select></label>
+          <label>Log 数据中心<select id="prefLogCenter"></select></label>
+          <label>Log 时间段<select id="prefLogRange"></select></label>
+        </section>
+        <button type="submit" class="primary">保存偏好</button>
+        <p id="tuyaConfigNotice" role="status"></p>
+      </form>
+    </div>
+
+    <div id="jiraView" role="tabpanel" aria-labelledby="tab-jira" hidden>
+      <section id="jiraWelcome" hidden>
+        <h2>连接 Jira</h2>
+        <p>配置 Jira 站点和 AI 服务后，即可读取当前问题并填写流程。</p>
+        <button id="connectJira" type="button" class="primary">配置 Jira 连接</button>
+      </section>
+      <div id="home" hidden>
+        <div id="empty">
+          <svg viewBox="0 0 76 76" aria-hidden="true">
+            <circle cx="38" cy="38" r="37" fill="#e0f1e9"/>
+            <g stroke="#14685c" stroke-width="2.5" fill="white" stroke-linejoin="round" stroke-linecap="round">
+              <rect x="21" y="17" width="34" height="42" rx="6"/>
+              <path d="M30 28h16M30 36h10M30 44h6"/>
+              <circle cx="51" cy="49" r="10" fill="#b8f6d2"/><path d="m58 56 6 6"/>
+            </g>
+          </svg>
+          <h2>等待 Jira 问题</h2>
+          <p id="waiting">请在已配置的 Jira 站点打开问题详情。</p>
+        </div>
+        <div id="active" hidden>
           <section>
-            <h3>填写 Jira 流程</h3>
-            <label>目标流程<select id="action"></select></label>
-            <div id="aiTools" hidden>
-              <small id="aiHint"></small>
-              <div class="row">
-                <button id="prepare" type="button">预览发送内容</button>
-                <button id="analyze" type="button" class="primary">AI 分析</button>
-              </div>
-              <p id="aiStatus" role="status"></p>
-              <div id="sources" hidden>
-                <strong id="projectName"></strong>
-                <p id="sourceStatus" role="status"></p>
-                <button id="reauthorize" type="button" hidden>重新授权读取项目</button>
-                <div id="snippets"></div>
-              </div>
-              <details hidden><summary>查看发送给 AI 的内容</summary><pre id="preview"></pre></details>
-              <div class="recommend" id="insight" hidden>
-                <strong id="suggestion"></strong>
-                <span id="destination"></span>
-                <p id="reason"></p>
-                <h3>问题分析</h3>
-                <p id="analysis"></p>
-              </div>
-            </div>
-            <div id="draft">
-              <div class="grid">
-                <label>优先级<input id="priority" placeholder="保持原值"></label>
-                <label>自测报告<select id="report"></select></label>
-              </div>
-              <label>计划解决日期<input id="date" type="date"></label>
-              <label hidden>问题责任部门<span class="required">*</span><select id="regression-department"></select></label>
-              <div id="features" class="grid">
-                <label>特性<input id="parent" placeholder="保持原值"></label>
-                <label>子特性<input id="child" placeholder="保持原值"></label>
-              </div>
-              <div id="regression" hidden>
-                <label>合入的版本<span class="required">*</span>
-                  <input id="fixVersions" list="versionOptions" placeholder="选择或输入 Jira 中的完整版本名" autocomplete="off">
-                  <datalist id="versionOptions"></datalist>
-                </label>
-                <label>合入硬件版本<input id="hardwareVersion" placeholder="留空则跳过"></label>
-                <label>正式版本自测结果<span class="required">*</span>
-                  <textarea id="releaseTest" rows="3" placeholder="按实际自测记录填写，已有结果将保留"></textarea>
-                </label>
-                <div class="grid">
-                  <label>缺陷分类<span class="required">*</span><select id="regression-category"></select></label>
-                  <label>二级分类<select id="regression-subCategory"></select></label>
-                </div>
-                <label>关闭类型<span class="required">*</span><select id="regression-closeType"></select></label>
-              </div>
-              <div id="extraChoices" class="grid"></div>
-              <div id="review" hidden>
-                <h3>Modify Review 评审字段</h3>
-                <div id="reviewFields"></div>
-                <small>波及范围默认填「无」，请按实际影响核对，并补全合入和自验记录。</small>
-              </div>
-              <label>备注<textarea id="comment" rows="5" placeholder="留空则跳过"></textarea></label>
-              <button type="button" id="apply" class="primary">按草稿选择流程并填写 Jira</button>
-              <p id="feedback" role="status"></p>
-              <small>请在 Jira 弹窗中核对并提交。确认流转成功后，本机会按项目和流程记住最终选项。处理人、日期和正文不会跨工单复用。</small>
-            </div>
+            <div class="row meta"><strong id="issueKey"></strong><span id="status"></span></div>
+            <h2 id="summary"></h2>
           </section>
+          <p id="notice" role="status"></p>
+          <div id="result" hidden>
+            <section>
+              <h3>填写 Jira 流程</h3>
+              <label>目标流程<select id="action"></select></label>
+              <div id="aiTools" hidden>
+                <small id="aiHint"></small>
+                <div class="row">
+                  <button id="prepare" type="button">预览发送内容</button>
+                  <button id="analyze" type="button" class="primary">AI 分析</button>
+                </div>
+                <p id="aiStatus" role="status"></p>
+                <div id="sources" hidden>
+                  <strong id="projectName"></strong>
+                  <p id="sourceStatus" role="status"></p>
+                  <button id="reauthorize" type="button" hidden>重新授权读取项目</button>
+                  <div id="snippets"></div>
+                </div>
+                <details hidden><summary>查看发送给 AI 的内容</summary><pre id="preview"></pre></details>
+                <div class="recommend" id="insight" hidden>
+                  <strong id="suggestion"></strong>
+                  <span id="destination"></span>
+                  <p id="reason"></p>
+                  <h3>问题分析</h3>
+                  <p id="analysis"></p>
+                </div>
+              </div>
+              <div id="draft">
+                <div class="grid">
+                  <label>优先级<input id="priority" placeholder="保持原值"></label>
+                  <label>自测报告<select id="report"></select></label>
+                </div>
+                <label>计划解决日期<input id="date" type="date"></label>
+                <label hidden>问题责任部门<span class="required">*</span><select id="regression-department"></select></label>
+                <div id="features" class="grid">
+                  <label>特性<input id="parent" placeholder="保持原值"></label>
+                  <label>子特性<input id="child" placeholder="保持原值"></label>
+                </div>
+                <div id="regression" hidden>
+                  <label>合入的版本<span class="required">*</span>
+                    <input id="fixVersions" list="versionOptions" placeholder="选择或输入 Jira 中的完整版本名" autocomplete="off">
+                    <datalist id="versionOptions"></datalist>
+                  </label>
+                  <label>合入硬件版本<input id="hardwareVersion" placeholder="留空则跳过"></label>
+                  <label>正式版本自测结果<span class="required">*</span>
+                    <textarea id="releaseTest" rows="3" placeholder="按实际自测记录填写，已有结果将保留"></textarea>
+                  </label>
+                  <div class="grid">
+                    <label>缺陷分类<span class="required">*</span><select id="regression-category"></select></label>
+                    <label>二级分类<select id="regression-subCategory"></select></label>
+                  </div>
+                  <label>关闭类型<span class="required">*</span><select id="regression-closeType"></select></label>
+                </div>
+                <div id="extraChoices" class="grid"></div>
+                <div id="review" hidden>
+                  <h3>Modify Review 评审字段</h3>
+                  <div id="reviewFields"></div>
+                  <small>波及范围默认填「无」，请按实际影响核对，并补全合入和自验记录。</small>
+                </div>
+                <label>备注<textarea id="comment" rows="5" placeholder="留空则跳过"></textarea></label>
+                <button type="button" id="apply" class="primary">按草稿选择流程并填写 Jira</button>
+                <p id="feedback" role="status"></p>
+                <small>请在 Jira 弹窗中核对并提交。确认流转成功后，本机会按项目和流程记住最终选项。处理人、日期和正文不会跨工单复用。</small>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
+    </div>
+
+    <div id="tuyaView" role="tabpanel" aria-labelledby="tab-tuya" hidden>
+      <nav class="segments" role="tablist" aria-label="TUYA 查询">
+        <button id="tuya-device" type="button" role="tab" aria-controls="tuyaDeviceView">设备查找</button>
+        <button id="tuya-log" type="button" role="tab" aria-controls="tuyaLogView">Log 查看</button>
+      </nav>
+      <section id="tuyaDeviceView" role="tabpanel" aria-labelledby="tuya-device">
+        <label>数据中心<select id="tuyaDataCenter"></select></label>
+        <label>生产UUID<input id="tuyaUuid" placeholder="输入设备生产UUID，例如 uuideaf862b16bc7bd8d" autocomplete="off"></label>
+        <button type="button" id="tuyaDeviceSearch" class="primary tuya-action">打开并搜索设备</button>
+        <p id="tuyaDeviceStatus" role="status"></p>
+      </section>
+      <section id="tuyaLogView" role="tabpanel" aria-labelledby="tuya-log" hidden>
+        <label>数据中心<select id="tuyaLogDataCenter"></select></label>
+        <label>设备 ID（下载时必填）<input id="tuyaDeviceId" placeholder="输入设备 ID，留空仅按时间查询" autocomplete="off" spellcheck="false"></label>
+        <div class="field-label">快捷时间段</div>
+        <div id="tuyaTimeRanges" class="time-presets" role="group" aria-label="快捷时间段"></div>
+        <button type="button" id="tuyaLogSearch" class="primary tuya-action">打开并查看 Log</button>
+        <button type="button" id="tuyaLogDownload" class="log-export">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+          合并下载日志（CSV）
+        </button>
+        <button type="button" id="tuyaLogCancel" class="log-export" hidden>取消下载</button>
+        <small>按所选时间段自动翻页，合并为一个文件。下载期间请保持侧栏和日志页打开。</small>
+        <p id="tuyaLogStatus" role="status"></p>
+      </section>
     </div>
   </main>
 </body>

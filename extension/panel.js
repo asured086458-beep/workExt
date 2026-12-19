@@ -4,13 +4,23 @@ import { projectHandle, normalizePath, openFolder, searchProject } from "./proje
 import { analysisKey, recallAnalysis, rememberAnalysis } from "./analysis-cache.js";
 import { children, isReview, labels, reviewSelects, reviewLabels, reviewText } from "./review.js";
 import { choiceKey } from "./choices.js";
+import { collectLogCsv, logFilename } from "./log-export.js";
+import {
+  TUYA_ORIGINS, TUYA_HOSTS, DATA_CENTERS, LOG_TIME_RANGES,
+  tuyaDataCenter, tuyaUrl, isTuyaUrl,
+  normalizeActiveTab, normalizeTuyaPrefs, computeTimeRange, tuyaPage
+} from "./tuya.js";
 
 const $ = id => document.getElementById(id);
 const isRegression = action => /^regression\s*test$/i.test(action?.name?.trim());
 const releaseFields = ["fixVersions", "hardwareVersion", "releaseTest"];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const defaults = { jira: $("jira").value, endpoint: "", key: "", model: "" };
-let settings = (await chrome.storage.local.get("connection")).connection;
+const storedState = await chrome.storage.local.get(["connection", "activeTab", "tuya"]);
+let settings = storedState.connection;
+let activeTabName = normalizeActiveTab(storedState.activeTab);
+let tuyaPrefs = normalizeTuyaPrefs(storedState.tuya);
+let tuyaController = null;
 let savedFolder = settings?.project ? await projectHandle(settings.project.id).catch(() => null) : null;
 let selectedFolder = savedFolder;
 let previewMessages = null;
@@ -44,21 +54,45 @@ function reset() {
   message("feedback");
 }
 
-function showSettings(open) {
-  reset();
-  $("settings").hidden = !open;
-  $("home").hidden = open;
-  $("setup").disabled = $("refresh").disabled = open;
-  $("cancel").hidden = $("clear").hidden = !settings;
-  message("configNotice");
-  for (const key of Object.keys(defaults)) {
-    const value = (settings || defaults)[key];
-    $(key).value = value;
+function selectPanel(tab) {
+  for (const button of tab.parentElement.children) {
+    const selected = button === tab;
+    button.setAttribute("aria-selected", String(selected));
+    $(button.getAttribute("aria-controls")).hidden = !selected;
   }
+  document.querySelector("main").scrollTop = 0;
+}
+
+function showSettings(open, moduleName = activeTabName) {
+  $("settingsView").hidden = !open;
+  $("mainTabs").hidden = open;
+  $("setup").setAttribute("aria-expanded", String(open));
+  $("setupLabel").textContent = open ? "返回" : "设置";
+  $("mode").hidden = $("refresh").hidden = open || activeTabName !== "jira" || !settings;
+  $("title").textContent = open ? "设置" : activeTabName === "jira" ? "Jira 择流" : "Tuya 工具";
+  if (!open) {
+    selectPanel($("tab-" + activeTabName));
+    $("home").hidden = !settings;
+    $("jiraWelcome").hidden = !!settings;
+    poll();
+    return;
+  }
+  $("jiraView").hidden = $("tuyaView").hidden = true;
+  selectPanel($("settings-" + moduleName));
+  $("clear").hidden = !settings;
+  message("configNotice");
+  for (const key of Object.keys(defaults)) $(key).value = (settings || defaults)[key];
   selectedFolder = savedFolder;
   renderFolder(settings?.project);
-  document.querySelector("main").scrollTop = 0;
-  if (!open) poll();
+  message("tuyaConfigNotice");
+  $("prefDeviceCenter").value = tuyaPrefs.deviceCenter;
+  $("prefLogCenter").value = tuyaPrefs.logCenter;
+  $("prefLogRange").value = tuyaPrefs.timeRange;
+}
+
+function setSettingsBusy(busy) {
+  for (const el of $("settingsView").querySelectorAll("button, input, select")) el.disabled = busy;
+  $("setup").disabled = busy;
 }
 
 function renderFolder(project) {
@@ -93,7 +127,8 @@ $("reauthorize").onclick = async () => {
 
 async function removeUnused(keep = []) {
   const { origins: granted } = await chrome.permissions.getAll();
-  const unused = (granted || []).filter(origin => !keep.includes(origin));
+  const keepSet = new Set([...TUYA_ORIGINS, ...keep]);
+  const unused = (granted || []).filter(origin => !keepSet.has(origin));
   if (unused.length) await chrome.permissions.remove({ origins: unused });
 }
 
@@ -105,7 +140,7 @@ async function configure(test) {
     const sites = origins(next);
     const requested = test ? origins({ ...next, jira: next.endpoint }) : sites;
     const grant = chrome.permissions.request({ origins: requested });
-    for (const el of $("settings").elements) el.disabled = true;
+    setSettingsBusy(true);
     if (!await grant) throw new Error("未获得站点访问权限。");
     if (test) {
       message("configNotice", "正在发送测试消息，不包含 Jira 信息…");
@@ -121,6 +156,7 @@ async function configure(test) {
         next.project = { id, name: selectedFolder.name, path };
       }
       await chrome.storage.local.set({ connection: next });
+      reset();
       settings = next;
       savedFolder = selectedFolder;
       if (previous && previous.id !== next.project?.id) await projectHandle(previous.id, null);
@@ -132,16 +168,18 @@ async function configure(test) {
     $("configNotice").scrollIntoView({ block: "nearest" });
   } finally {
     if (test) await removeUnused(settings ? origins(settings) : []);
-    for (const el of $("settings").elements) el.disabled = false;
+    setSettingsBusy(false);
   }
 }
 
 $("settings").onsubmit = event => { event.preventDefault(); configure(false); };
 $("test").onclick = () => configure(true);
-$("setup").onclick = () => showSettings(true);
-$("cancel").onclick = () => showSettings(false);
+$("setup").onclick = () => showSettings($("settingsView").hidden);
+$("connectJira").onclick = () => showSettings(true);
+$("settings-jira").onclick = event => selectPanel(event.currentTarget);
+$("settings-tuya").onclick = event => selectPanel(event.currentTarget);
 $("clear").onclick = async () => {
-  if (!confirm("清除本机保存的密钥、配置、流程选项、项目引用和站点授权？")) return;
+  if (!confirm("清除 JIRA 和 AI 的密钥、配置、流程选项、项目引用和站点授权？TUYA 偏好会保留。")) return;
   if (settings.project) await projectHandle(settings.project.id, null);
   savedFolder = null;
   await chrome.storage.session.clear();
@@ -149,8 +187,9 @@ $("clear").onclick = async () => {
   await chrome.storage.local.remove(["connection", "reviewPreferences", ...keys]);
   savedChoices = {};
   await removeUnused();
+  reset();
   settings = null;
-  showSettings(true);
+  showSettings(true, "jira");
 };
 $("refresh").onclick = () => { reset(); poll(); };
 
@@ -178,7 +217,7 @@ async function onIssue(mode, extra = {}) {
 
 // Require a stable key and title across two probes while Jira replaces the detail pane.
 async function poll() {
-  if (polling || !$("settings").hidden || document.hidden) return;
+  if (!settings || $("jiraView").hidden || polling || document.hidden) return;
   // Keep an untouched default current when the panel stays open past midnight.
   if (draftId && !$("date").closest("label").hidden && edits.get(draftId)?.date === undefined && document.activeElement !== $("date")) {
     const today = localDate();
@@ -661,7 +700,326 @@ $("action").onchange = () => {
   updateDraft();
 };
 $("apply").onclick = apply;
+
+function selectTab(tabName, persist = true) {
+  activeTabName = normalizeActiveTab(tabName);
+  showSettings(false);
+  if (persist) chrome.storage.local.set({ activeTab: activeTabName }).catch(() => {});
+}
+
+function saveTuyaPrefs(patch) {
+  tuyaPrefs = normalizeTuyaPrefs({ ...tuyaPrefs, ...patch });
+  return chrome.storage.local.set({ tuya: tuyaPrefs });
+}
+
+function renderTuyaTimeRanges() {
+  $("tuyaTimeRanges").replaceChildren(...LOG_TIME_RANGES.map(item => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "preset" + (item.id === tuyaPrefs.timeRange ? " active" : "");
+    btn.dataset.range = item.id;
+    btn.textContent = item.label;
+    btn.setAttribute("aria-pressed", String(item.id === tuyaPrefs.timeRange));
+    btn.onclick = () => {
+      saveTuyaPrefs({ timeRange: item.id }).catch(() => {});
+      message("tuyaLogStatus");
+      renderTuyaTimeRanges();
+    };
+    return btn;
+  }));
+}
+
+function renderTuyaPrefs() {
+  $("tuyaDataCenter").value = tuyaPrefs.deviceCenter;
+  $("tuyaLogDataCenter").value = tuyaPrefs.logCenter;
+  renderTuyaTimeRanges();
+}
+
+function initTuyaPanel() {
+  $("tuyaLogDownload").onclick = () => runTuyaAction("log", true);
+  $("tuyaLogCancel").onclick = () => {
+    tuyaController?.abort();
+    $("tuyaLogCancel").disabled = true;
+    message("tuyaLogStatus", "正在取消下载…");
+  };
+  for (const id of ["tuyaDataCenter", "tuyaLogDataCenter", "prefDeviceCenter", "prefLogCenter"]) {
+    $(id).replaceChildren(...DATA_CENTERS.map(dc => new Option(dc.label, dc.id)));
+  }
+  $("prefLogRange").replaceChildren(...LOG_TIME_RANGES.map(range => new Option(range.label, range.id)));
+  $("tuyaSettings").onsubmit = async event => {
+    event.preventDefault();
+    setSettingsBusy(true);
+    const previous = tuyaPrefs;
+    try {
+      await saveTuyaPrefs({
+        deviceCenter: $("prefDeviceCenter").value,
+        logCenter: $("prefLogCenter").value,
+        timeRange: $("prefLogRange").value
+      });
+    } catch (error) {
+      tuyaPrefs = previous;
+      message("tuyaConfigNotice", explain(error), true);
+      return;
+    } finally {
+      setSettingsBusy(false);
+    }
+    renderTuyaPrefs();
+    if (!tuyaController) {
+      message("tuyaDeviceStatus");
+      message("tuyaLogStatus");
+    }
+    showSettings(false);
+  };
+  for (const page of ["device", "log"]) {
+    $("tuya-" + page).onclick = event => {
+      selectPanel(event.currentTarget);
+      saveTuyaPrefs({ page }).catch(() => {});
+    };
+    const device = page === "device";
+    const status = device ? "tuyaDeviceStatus" : "tuyaLogStatus";
+    const input = $(device ? "tuyaUuid" : "tuyaDeviceId");
+    const button = $(device ? "tuyaDeviceSearch" : "tuyaLogSearch");
+    $(device ? "tuyaDataCenter" : "tuyaLogDataCenter").onchange = event => {
+      saveTuyaPrefs({ [page + "Center"]: event.target.value }).catch(() => {});
+      message(status);
+    };
+    button.onclick = () => runTuyaAction(page);
+    input.oninput = () => message(status);
+    input.onkeydown = event => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        button.click();
+      }
+    };
+  }
+  selectPanel($("tuya-" + tuyaPrefs.page));
+  renderTuyaPrefs();
+}
+
+function setTuyaBusy(buttonId = "", busyText = "") {
+  const busy = !!busyText;
+  for (const el of $("tuyaView").querySelectorAll("section button, input, select")) el.disabled = busy;
+  const downloading = busy && buttonId === "tuyaLogDownload";
+  $("tuyaLogDownload").hidden = downloading;
+  $("tuyaLogCancel").hidden = !downloading;
+  $("tuyaLogCancel").disabled = false;
+  $("tuyaDeviceSearch").textContent = buttonId === "tuyaDeviceSearch" && busy ? busyText : "打开并搜索设备";
+  $("tuyaLogSearch").textContent = buttonId === "tuyaLogSearch" && busy ? busyText : "打开并查看 Log";
+}
+
+async function ensureTuyaPermission(dc) {
+  const origin = dc.origin + "/*";
+  if (chrome.permissions?.contains) {
+    const granted = await chrome.permissions.contains({ origins: [origin] });
+    if (granted) return true;
+  }
+  return !!(await chrome.permissions.request({ origins: [origin] }));
+}
+
+async function waitForTabReady(tabId, signal, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    signal.throwIfAborted();
+    let tab;
+    try {
+      tab = await chrome.tabs.get(tabId);
+    } catch {
+      throw new Error("目标标签页已关闭。");
+    }
+    if (!tab) throw new Error("目标标签页已关闭。");
+    if (tab.status === "complete" && tab.url !== "about:blank") return tab;
+    await pause(250);
+  }
+  return await chrome.tabs.get(tabId).catch(() => null);
+}
+
+async function runTuyaPhase(tabId, args, signal, maxAttempts = 32) {
+  let waitForSwitch = false;
+  const reading = args.mode === "readLogPage";
+  let advance = reading && args.after > 0;
+  for (let i = 0; i < maxAttempts; i++) {
+    signal.throwIfAborted();
+    let res;
+    try {
+      // Click next only once. Poll without clicking while the old rows remain visible.
+      const pageFlags = reading ? { advance, allowEmpty: !advance && i >= 3 } : {};
+      const [injection] = await chrome.scripting.executeScript({
+        target: { tabId }, world: "MAIN", func: tuyaPage,
+        args: [{ allowedHosts: TUYA_HOSTS, allDataCenters: DATA_CENTERS, waitForSwitch, ...args, ...pageFlags }]
+      });
+      res = injection?.result;
+    } catch (error) {
+      let tab;
+      try {
+        tab = await chrome.tabs.get(tabId);
+      } catch {
+        throw new Error("目标标签页已关闭。");
+      }
+      if (i >= 2 && tab?.status === "complete" && tab.url !== "about:blank" && !isTuyaUrl(tab.url)) {
+        return { loginRequired: true };
+      }
+      if (reading) throw new Error("无法继续读取日志，请检查登录状态和日志标签页。");
+      if (i >= maxAttempts - 1) throw error;
+      await pause(400);
+      continue;
+    }
+    // A cross-region navigation can destroy the injected script before it returns.
+    if (res && !res.waiting) return res;
+    if (res?.advanced) advance = false;
+    if (res?.switched) waitForSwitch = true;
+    if (i === maxAttempts - 1 && res?.reason) return { error: res.reason };
+    await pause(500);
+  }
+  return { timeout: true };
+}
+
+async function downloadLogs(tabId, dc, deviceId, range, signal) {
+  message("tuyaLogStatus", "正在读取日志，请勿在涂鸦页面切换筛选条件或翻页。");
+  const { count, pages, file } = await collectLogCsv({
+    dc, deviceId, range, signal,
+    readPage: after => runTuyaPhase(tabId, {
+      mode: "readLogPage", dataCenter: dc, deviceId, timeRange: range, after
+    }, signal, 60),
+    progress: (pages, count) => message("tuyaLogStatus", "已读取 " + pages + " 页，已合并 " + count + " 条日志…")
+  });
+  signal.throwIfAborted();
+  if (!file) {
+    message("tuyaLogStatus", "所选时间段内没有可下载的日志。", true);
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = logFilename(dc, deviceId, range);
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  message("tuyaLogStatus", "已合并 " + pages + " 页、" + count + " 条日志，已发起下载。\n" + link.download);
+}
+
+async function runTuyaAction(kind, download = false) {
+  const isDevice = kind === "device";
+  const statusId = isDevice ? "tuyaDeviceStatus" : "tuyaLogStatus";
+  const buttonId = isDevice ? "tuyaDeviceSearch" : download ? "tuyaLogDownload" : "tuyaLogSearch";
+  const uuid = isDevice ? $("tuyaUuid").value.trim() : "";
+  if (isDevice && !uuid) {
+    message(statusId, "请输入设备生产UUID。", true);
+    $("tuyaUuid").focus();
+    return;
+  }
+  const deviceId = isDevice ? "" : $("tuyaDeviceId").value.trim();
+  if (download && !deviceId) {
+    message(statusId, "下载日志前请填写设备 ID。", true);
+    $("tuyaDeviceId").focus();
+    return;
+  }
+  const dc = tuyaDataCenter(tuyaPrefs[kind + "Center"]);
+  const targetUrl = tuyaUrl(dc.id, kind);
+  const range = isDevice ? null : computeTimeRange(tuyaPrefs.timeRange);
+
+  tuyaController?.abort();
+  const currentController = new AbortController();
+  tuyaController = currentController;
+  const { signal } = currentController;
+  setTuyaBusy(buttonId, isDevice ? "正在打开并搜索…" : "正在打开日志…");
+  message(statusId, "正在新标签页打开「" + dc.label + "」" + (isDevice ? "设备管理…" : "设备日志…"));
+
+  try {
+    if (!await ensureTuyaPermission(dc)) {
+      throw new Error("未获得 " + new URL(dc.origin).host + " 站点访问权限。");
+    }
+    signal.throwIfAborted();
+    const tab = await chrome.tabs.create({ url: targetUrl, active: true });
+    await waitForTabReady(tab.id, signal);
+    signal.throwIfAborted();
+
+    if (isDevice) {
+      message(statusId, "正在核对「" + dc.label + "」并按生产UUID搜索…");
+      const res = await runTuyaPhase(tab.id, { mode: "searchDevice", dataCenter: dc, uuid }, signal);
+      signal.throwIfAborted();
+      if (res?.loginRequired) {
+        message(statusId, "请先在打开的页面登录涂鸦开发者平台，登录后重新点击。", true);
+        return;
+      }
+      if (res?.error) {
+        message(statusId, res.error, true);
+        return;
+      }
+      if (res?.timeout) {
+        message(statusId, "已打开「" + dc.label + "」设备管理页，但未识别到搜索框，请在页面手动搜索。", true);
+        return;
+      }
+      if (!res?.searched) {
+        message(statusId, res?.reason || "已填写生产UUID，请在页面点击搜索。", true);
+        return;
+      }
+      if (!res.verified) {
+        message(statusId, "已点击搜索，未识别到设备列表，请在页面核对结果。", true);
+        return;
+      }
+      if (res.empty) {
+        message(statusId, "「" + dc.label + "」未查到该生产UUID对应的设备。");
+        return;
+      }
+      message(statusId, "已打开「" + dc.label + "」，已按生产UUID「" + uuid + "」搜索。");
+      return;
+    }
+
+    message(statusId, "正在选择「" + range.label + "」并搜索…");
+    const timePayload = {
+      id: range.id, label: range.label, aliases: range.aliases,
+      startText: range.startText, endText: range.endText,
+      startHM: range.startHM, endHM: range.endHM,
+      startDate: range.startDate, endDate: range.endDate
+    };
+    const res = await runTuyaPhase(tab.id, {
+      mode: "searchLog", dataCenter: dc, deviceId, timeRange: timePayload
+    }, signal);
+    signal.throwIfAborted();
+    if (res?.loginRequired) {
+      message(statusId, "请先在打开的页面登录涂鸦开发者平台，登录后重新点击。", true);
+      return;
+    }
+    if (res?.error) {
+      message(statusId, res.error, true);
+      return;
+    }
+    if (res?.timeout) {
+      message(statusId, "已打开「" + dc.label + "」设备日志页，但未识别到筛选控件，请在页面手动搜索。", true);
+      return;
+    }
+    if (deviceId && !res?.deviceIdApplied) {
+      message(statusId, res?.reason || "未能确认设备 ID，已停止自动搜索，请在日志页核对并查询。", true);
+      return;
+    }
+    if (!res?.timeApplied) {
+      const suffix = res?.searched ? "已点击搜索，但未自动设置时间段，请在页面核对时间。" : (res?.reason || "未能自动设置时间段，请在页面手动选择时间后搜索。");
+      message(statusId, "已打开「" + dc.label + "」，" + suffix, true);
+      return;
+    }
+    if (!res?.searched) {
+      message(statusId, "已打开「" + dc.label + "」并选择「" + range.label + "」，" + (res?.reason || "请手动点击搜索。"), true);
+      return;
+    }
+    if (download) {
+      await downloadLogs(tab.id, dc, deviceId, timePayload, signal);
+      return;
+    }
+    message(statusId, "已打开「" + dc.label + "」，" + (deviceId ? "已填入设备 ID，" : "") + "已按「" + range.label + "」搜索日志。");
+  } catch (error) {
+    if (!signal.aborted) message(statusId, explain(error), true);
+  } finally {
+    if (tuyaController === currentController) {
+      if (download && signal.aborted) message(statusId, "已取消下载，未生成文件。");
+      tuyaController = null;
+      setTuyaBusy(buttonId);
+    }
+  }
+}
+
+$("tab-jira").onclick = () => selectTab("jira");
+$("tab-tuya").onclick = () => selectTab("tuya");
+
+initTuyaPanel();
 chrome.tabs.onActivated.addListener(poll);
 document.addEventListener("visibilitychange", poll);
 setInterval(poll, 1500);
-showSettings(!settings);
+selectTab(activeTabName, false);

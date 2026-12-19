@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { jiraPage } from "../extension/jira.js";
+import { tuyaPage } from "../extension/tuya.js";
 
 const { chromium } = createRequire(import.meta.url)("playwright-core");
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -11,6 +12,8 @@ try {
   const panel = await context.newPage();
   const jiraUrl = "https://jira.example/projects/TEST/issues/TEST-8";
   const calls = [], errors = [];
+  const tuyaTabs = new Map();
+  let nextTabId = 2;
   let moved = false;
   panel.on("pageerror", error => errors.push(error));
   jira.on("pageerror", error => errors.push(error));
@@ -19,11 +22,133 @@ try {
     const url = new URL(req.url());
     if (url.origin === "https://panel.example") {
       const file = url.pathname.slice(1);
-      if (!["panel.html", "panel.css", "panel.js", "ai.js", "jira.js", "project.js", "analysis-cache.js", "review.js", "choices.js"].includes(file)) return route.abort();
+      if (!["panel.html", "panel.css", "panel.js", "ai.js", "jira.js", "tuya.js", "log-export.js", "project.js", "analysis-cache.js", "review.js", "choices.js"].includes(file)) return route.abort();
       return route.fulfill({
         body: await readFile(new URL("../extension/" + file, import.meta.url)),
         contentType: file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html"
       });
+    }
+    if (url.hostname === "platform.tuya.com" || url.hostname.endsWith(".platform.tuya.com")) {
+      if (url.pathname === "/device/device") {
+        if (url.hostname === "platform.tuya.com" && !url.searchParams.has("switched")) {
+          return route.fulfill({ contentType: "text/html", body: '<script>setTimeout(() => location.replace("https://us.platform.tuya.com/device/device"), 50)</script>' });
+        }
+        return route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: `<!doctype html><html><body>
+            <div class="ant-select region-select"><div class="ant-select-selector"></div></div>
+            <div class="ant-select-dropdown" hidden><div class="ant-select-item-option">中国数据中心</div></div>
+            <input placeholder="固件版本">
+            <form>
+            <div class="ant-input-affix-wrapper ant-dropdown-trigger">
+              <span class="ant-input-prefix">设备ID：</span>
+              <input id="device-search" placeholder="请输入">
+            </div>
+            <button id="search-btn" type="button">搜索</button>
+            </form>
+            <table><thead><tr><th>设备名称/ID</th><th>生产UUID</th></tr></thead>
+              <tbody><tr class="ant-table-measure-row"><td></td><td></td></tr><tr><td>tracker</td><td id="uuid-cell">uuid****0000</td></tr></tbody>
+            </table>
+            <div id="search-popover" class="ant-popover ant-popover-hidden">
+              <label class="ant-radio-wrapper"><input type="radio" name="qtype" checked><span>设备ID</span></label>
+              <label class="ant-radio-wrapper"><input type="radio" name="qtype"><span>设备名称</span></label>
+              <label class="ant-radio-wrapper"><input type="radio" name="qtype"><span>生产UUID</span></label>
+              <label class="ant-radio-wrapper"><input type="radio" name="qtype"><span>产品ID</span></label>
+            </div>
+            <script>
+              window.deviceSearchLog = [];
+              const selector = document.querySelector(".ant-select-selector");
+              selector.textContent = location.hostname === "platform.tuya.com" ? "中国数据中心" :
+                location.hostname === "us.platform.tuya.com" ? "美西数据中心" : "中欧数据中心";
+              selector.onmousedown = () => document.querySelector(".ant-select-dropdown").hidden = false;
+              document.querySelector(".ant-select-item-option").onclick = () => {
+                setTimeout(() => location.href = "https://platform.tuya.com/device/device?switched=1", 200);
+              };
+              const input = document.querySelector("#device-search");
+              const prefix = document.querySelector(".ant-input-prefix");
+              const pop = document.querySelector("#search-popover");
+              input.addEventListener("click", () => pop.classList.remove("ant-popover-hidden"));
+              for (const label of pop.querySelectorAll("label")) {
+                label.addEventListener("click", () => { prefix.textContent = label.innerText.trim() + "："; });
+              }
+              let committed = "", pointerDown = false, attempts = 0;
+              input.onblur = () => setTimeout(() => { committed = input.value; }, 300);
+              document.querySelector("#search-btn").onmousedown = () => { pointerDown = true; };
+              document.querySelector("#search-btn").addEventListener("click", () => {
+                if (!pointerDown || !committed) return;
+                if (++attempts === 1 && location.hostname === "us.platform.tuya.com") return;
+                window.deviceSearchLog.push({ host: location.hostname, prefix: prefix.textContent.trim(), value: committed });
+                document.querySelector("table").classList.add("ant-spin-spinning");
+                setTimeout(() => {
+                  document.querySelector("#uuid-cell").textContent = "uuid****" + committed.slice(-4);
+                  document.querySelector("table").classList.remove("ant-spin-spinning");
+                }, 250);
+              });
+            </script>
+          </body></html>`
+        });
+      }
+      if (url.pathname === "/device/log") {
+        return route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: `<!doctype html><html><body>
+            <input placeholder="产品 ID">
+            <div class="ant-form-item"><label>设备 ID：</label><span><input id="log-target" placeholder="请输入"></span></div>
+            <div class="ant-picker ant-picker-range">
+              <span class="ant-picker-input"><input placeholder="开始日期" value="2026-12-12  23:58:30"></span>
+              <span class="ant-picker-input"><input placeholder="结束日期" value="2026-12-18  23:58:30"></span>
+            </div>
+            <div class="ant-picker-dropdown" hidden><div class="ant-picker-ok"><button>确定</button></div></div>
+            <button id="log-search-btn" type="button">搜索</button>
+            <div class="ant-table ant-table-fixed-header" hidden>
+              <table><thead><tr><th></th><th>序号</th><th>时间(GMT+8)</th><th>事件详情</th><th></th></tr></thead></table>
+              <table><tbody></tbody></table>
+            </div>
+            <div class="DeviceLog_pagination__test"><button class="Pagination_next-btn__test" disabled>→</button></div>
+            <script>
+              window.logSearchLog = [];
+              const table = document.querySelector(".ant-table");
+              const next = document.querySelector(".Pagination_next-btn__test");
+              function displayPage(page) {
+                table.hidden = false;
+                table.classList.add("ant-spin-spinning");
+                setTimeout(() => {
+                  const rows = ['<tr class="ant-table-measure-row"><td></td></tr>'];
+                  for (let n = 1 + 20 * page; n <= Math.min(20 * (page + 1), 42); n++) {
+                    rows.push('<tr class="ant-table-row"><td></td><td>' + n + '</td><td>2026-12-18 23:58:00.123</td><td>消息,第' + n + '条</td></tr>');
+                  }
+                  table.querySelector("tbody").innerHTML = rows.join("");
+                  next.disabled = page === 2;
+                  next.onclick = () => displayPage(page + 1);
+                  table.classList.remove("ant-spin-spinning");
+                }, page === 1 ? 700 : 100);
+              }
+              const fields = [...document.querySelectorAll(".ant-picker-input input")];
+              const popup = document.querySelector(".ant-picker-dropdown");
+              const committed = fields.map(input => input.value);
+              let active = 0;
+              function activate(index) {
+                active = index;
+                popup.hidden = false;
+                fields.forEach((input, i) => input.parentElement.classList.toggle("ant-picker-input-active", i === active));
+                fields[active].focus();
+              }
+              fields.forEach((input, i) => input.onclick = () => activate(i));
+              document.querySelector(".ant-picker-ok button").onclick = () => {
+                const value = fields[active].value;
+                if (value.length === 20 && value.slice(10, 12) === "  ") committed[active] = value;
+                fields[active].value = committed[active];
+                if (active === 0) activate(1);
+                else popup.hidden = true;
+              };
+              document.querySelector("#log-search-btn").addEventListener("click", () => {
+                window.logSearchLog.push({ host: location.hostname, range: [...committed], deviceId: document.querySelector("#log-target").value });
+                displayPage(0);
+              });
+            </script>
+          </body></html>`
+        });
+      }
     }
     if (url.origin === "https://jira.example") {
       assert.equal(req.method(), "GET");
@@ -117,7 +242,26 @@ try {
       ].join(""));
     };
   });
-  await panel.exposeFunction("invoke", args => jira.evaluate(jiraPage, args));
+  await panel.exposeFunction("invoke", (tabId, args) => {
+    if (tabId === 1) return jira.evaluate(jiraPage, args);
+    const page = tuyaTabs.get(tabId);
+    if (!page) throw new Error("Tab not found");
+    return page.evaluate(tuyaPage, args);
+  });
+  await panel.exposeFunction("openTab", async url => {
+    const id = nextTabId++;
+    const page = await context.newPage();
+    page.on("pageerror", error => errors.push(error));
+    tuyaTabs.set(id, page);
+    await page.goto(url);
+    return { id, url: page.url(), status: "complete" };
+  });
+  await panel.exposeFunction("getTab", async tabId => {
+    if (tabId === 1) return { id: 1, url: jira.url(), status: "complete" };
+    const page = tuyaTabs.get(tabId);
+    if (!page || page.isClosed()) throw new Error("Tab closed");
+    return { id: tabId, url: page.url(), status: "complete" };
+  });
   await panel.addInitScript(url => {
     const getFile = FileSystemFileHandle.prototype.getFile;
     FileSystemFileHandle.prototype.getFile = function () {
@@ -137,9 +281,14 @@ try {
       return project;
     };
     Object.assign(window.chrome, {
-      permissions: { request: async () => true, getAll: async () => ({ origins: [] }) },
-      tabs: { query: async () => [{ id: 1, url }], onActivated: { addListener() {} } },
-      scripting: { executeScript: async ({ args }) => [{ result: await window.invoke(args[0]) }] },
+      permissions: { contains: async () => true, request: async () => true, getAll: async () => ({ origins: [] }), remove: async () => true },
+      tabs: {
+        query: async () => [{ id: 1, url }],
+        create: async ({ url: targetUrl }) => window.openTab(targetUrl),
+        get: async tabId => window.getTab(tabId),
+        onActivated: { addListener() {} }
+      },
+      scripting: { executeScript: async ({ target, args }) => [{ result: await window.invoke(target.tabId, args[0]) }] },
       storage: { session: {
         get: async key => key === null ? JSON.parse(sessionStorage.cache || "{}") :
           { [key]: JSON.parse(sessionStorage.cache || "{}")[key] },
@@ -160,6 +309,82 @@ try {
   panel.setDefaultTimeout(6000);
   await panel.clock.setFixedTime(new Date("2026-12-18T23:59:00+08:00"));
   await panel.goto("https://panel.example/panel.html");
+  assert.equal(await panel.getAttribute("#tab-jira", "aria-selected"), "true");
+  assert.ok(await panel.isVisible("#jiraView"));
+  assert.ok(await panel.isHidden("#tuyaView"));
+  await panel.click("#tab-tuya");
+  assert.ok(await panel.isVisible("#tuyaView"));
+  assert.ok(await panel.isHidden("#jiraView"));
+  assert.ok(await panel.isVisible("#setup"));
+  assert.ok(await panel.isHidden("#tuyaLogView"));
+  await panel.click("#setup");
+  assert.ok(await panel.isVisible("#tuyaSettings"));
+  assert.ok(await panel.isHidden("#tuyaView"));
+  await panel.click("#settings-jira");
+  assert.ok(await panel.isVisible("#jira"));
+  await panel.click("#settings-tuya");
+  await panel.selectOption("#prefDeviceCenter", "WE");
+  await panel.selectOption("#prefLogCenter", "SG");
+  await panel.selectOption("#prefLogRange", "1h");
+  await panel.click("#tuyaSettings [type=submit]");
+  assert.equal(await panel.inputValue("#tuyaDataCenter"), "WE");
+  await panel.selectOption("#tuyaDataCenter", "EU");
+  await panel.click("#tuya-log");
+  assert.ok(await panel.isHidden("#tuyaDeviceView"));
+  assert.equal(await panel.inputValue("#tuyaLogDataCenter"), "SG");
+  assert.equal(await panel.getAttribute('#tuyaTimeRanges [data-range="1h"]', "aria-pressed"), "true");
+  await panel.selectOption("#tuyaLogDataCenter", "US");
+  await panel.click('#tuyaTimeRanges button[data-range="7d"]');
+  await panel.reload();
+  assert.equal(await panel.getAttribute("#tab-tuya", "aria-selected"), "true");
+  assert.ok(await panel.isVisible("#tuyaLogView"));
+  assert.equal(await panel.inputValue("#tuyaLogDataCenter"), "US");
+  await panel.setViewportSize({ width: 300, height: 600 });
+  assert.ok(await panel.evaluate(() => document.querySelector("main").scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth));
+  await panel.setViewportSize({ width: 380, height: 850 });
+  await panel.fill("#tuyaDeviceId", "  dev-A12  ");
+  await panel.click("#tuya-device");
+  assert.equal(await panel.inputValue("#tuyaDataCenter"), "EU");
+  await panel.fill("#tuyaUuid", "uuideaf862b16bc7bd8d");
+  await panel.click("#tuyaDeviceSearch");
+  await panel.getByText(/已打开「中欧数据中心」，已按生产UUID「uuideaf862b16bc7bd8d」搜索/).waitFor();
+  assert.deepEqual(await tuyaTabs.get(2).evaluate(() => window.deviceSearchLog), [
+    { host: "eu.platform.tuya.com", prefix: "生产UUID：", value: "uuideaf862b16bc7bd8d" }
+  ]);
+  await panel.click("#tuya-log");
+  await panel.press("#tuyaDeviceId", "Enter");
+  await panel.getByText(/已打开「美西数据中心」，已填入设备 ID，已按「近 7 天」搜索日志/).waitFor();
+  assert.deepEqual(await tuyaTabs.get(3).evaluate(() => window.logSearchLog), [
+    { host: "us.platform.tuya.com", range: ["2026-12-11  23:59:00", "2026-12-18  23:59:00"], deviceId: "dev-A12" }
+  ]);
+  assert.doesNotMatch(await panel.evaluate(() => localStorage.settings), /dev-A12/);
+  await panel.click("#tuya-device");
+  for (const [center, label, id, host] of [["US", "美西", 4, "us.platform.tuya.com"], ["CN", "中国", 5, "platform.tuya.com"]]) {
+    await panel.selectOption("#tuyaDataCenter", center);
+    await panel.click("#tuyaDeviceSearch");
+    await panel.getByText("已打开「" + label + "数据中心」，已按生产UUID「uuideaf862b16bc7bd8d」搜索。").waitFor({ timeout: 10000 });
+    assert.deepEqual(await tuyaTabs.get(id).evaluate(() => window.deviceSearchLog), [
+      { host, prefix: "生产UUID：", value: "uuideaf862b16bc7bd8d" }
+    ]);
+  }
+  await panel.click("#tuya-log");
+  const downloadPromise = panel.waitForEvent("download", { timeout: 15000 });
+  await panel.click("#tuyaLogDownload");
+  const csv = await downloadPromise;
+  assert.equal(csv.suggestedFilename(), "tuya_US_dev-A12_20261211_235900_20261218_235900.csv");
+  const lines = (await readFile(await csv.path(), "utf8")).trim().split("\r\n");
+  assert.equal(lines.length, 43);
+  assert.equal(lines[0], '"数据中心","设备 ID","序号","时间(GMT+8)","事件详情"');
+  assert.equal(lines[42], '"美西数据中心","dev-A12","42","2026-12-18 23:58:00.123","消息,第42条"');
+  await panel.getByText(/已合并 3 页、42 条日志/).waitFor();
+  await panel.click("#tuyaLogDownload");
+  await panel.getByText(/已读取 1 页/).waitFor();
+  await panel.click("#tuyaLogCancel");
+  await panel.getByText(/已取消下载/).waitFor();
+  assert.ok(await panel.isEnabled("#tuyaLogDownload"));
+  await panel.click("#tab-jira");
+  assert.equal(await panel.getAttribute("#tab-jira", "aria-selected"), "true");
+  await panel.click("#connectJira");
   await panel.fill("#jira", "https://jira.example");
   await panel.fill("#endpoint", "https://model.example/v1");
   await panel.fill("#key", "mock-key");
@@ -271,6 +496,10 @@ try {
   await panel.waitForSelector("#insight");
   assert.deepEqual(JSON.parse(calls[1].messages[1].content), preview);
   await panel.fill("#comment", "我的定位草稿");
+  await panel.click("#setup");
+  await panel.click("#settings-tuya");
+  await panel.click("#setup");
+  assert.equal(await panel.inputValue("#comment"), "我的定位草稿");
   await panel.selectOption("#action", "41");
   assert.equal(await panel.inputValue("#parent"), "");
   assert.equal(await panel.inputValue("#child"), "");
@@ -719,8 +948,9 @@ try {
   await panel.click("#clear");
   await panel.waitForSelector("#clear", { state: "hidden" });
   assert.deepEqual(await storedChoices(), []);
+  assert.equal(await panel.evaluate(() => JSON.parse(localStorage.settings).tuya.logCenter), "US");
   assert.deepEqual(errors, []);
-  console.log("PASS: analysis, edits, preview, caching, project scope, dynamic choices, confirmed submissions and clearing history");
+  console.log("PASS: shared settings, TUYA device and log searches, Jira analysis, edits, preview, caching, project scope, dynamic choices, confirmed submissions and clearing history");
 } finally {
   await browser.close();
 }
