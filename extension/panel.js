@@ -1,3 +1,4 @@
+import { BAIDU_ORIGIN } from "./baidu-map.js";
 import { configuration, origins, complete, decision, localDate, messagesFor } from "./ai.js";
 import { jiraPage } from "./jira.js";
 import { projectHandle, normalizePath, openFolder, searchProject } from "./project.js";
@@ -5,6 +6,7 @@ import { analysisKey, recallAnalysis, rememberAnalysis } from "./analysis-cache.
 import { children, isReview, labels, reviewSelects, reviewLabels, reviewText } from "./review.js";
 import { choiceKey } from "./choices.js";
 import { collectLogCsv, logFilename } from "./log-export.js";
+import { initFenceView } from "./fence-map.js";
 import {
   TUYA_ORIGINS, TUYA_HOSTS, DATA_CENTERS, LOG_TIME_RANGES,
   tuyaDataCenter, tuyaUrl, isTuyaUrl,
@@ -127,7 +129,7 @@ $("reauthorize").onclick = async () => {
 
 async function removeUnused(keep = []) {
   const { origins: granted } = await chrome.permissions.getAll();
-  const keepSet = new Set([...TUYA_ORIGINS, ...keep]);
+  const keepSet = new Set([...TUYA_ORIGINS, BAIDU_ORIGIN, ...keep]);
   const unused = (granted || []).filter(origin => !keepSet.has(origin));
   if (unused.length) await chrome.permissions.remove({ origins: unused });
 }
@@ -735,7 +737,10 @@ function renderTuyaPrefs() {
   renderTuyaTimeRanges();
 }
 
+const updateDeviceFences = initFenceView();
+
 function renderTuyaBinding(binding) {
+  updateDeviceFences(binding);
   $("tuyaBinding").hidden = !binding;
   $("tuyaBoundId").textContent = binding?.deviceId || "";
   $("tuyaBoundUser").textContent = binding ? binding.user || "未读取到" : "";
@@ -752,6 +757,17 @@ function renderTuyaBinding(binding) {
 }
 
 function initTuyaPanel() {
+  const queryInput = $("tuyaUuid");
+  const uuidPlaceholder = queryInput.placeholder;
+  $("tuyaSearchType").onchange = event => {
+    const byId = event.target.value === "deviceId";
+    queryInput.value = "";
+    queryInput.placeholder = byId ? "输入设备 ID" : uuidPlaceholder;
+    queryInput.setAttribute("aria-label", byId ? "设备 ID" : "生产UUID");
+    renderTuyaBinding(null);
+    message("tuyaDeviceStatus");
+    queryInput.focus();
+  };
   $("tuyaLogDownload").onclick = () => runTuyaAction("log", true);
   $("tuyaLogCancel").onclick = () => {
     tuyaController?.abort();
@@ -921,10 +937,12 @@ async function runTuyaAction(kind, download = false) {
   const isDevice = kind === "device";
   const statusId = isDevice ? "tuyaDeviceStatus" : "tuyaLogStatus";
   const buttonId = isDevice ? "tuyaDeviceSearch" : download ? "tuyaLogDownload" : "tuyaLogSearch";
-  const uuid = isDevice ? $("tuyaUuid").value.trim() : "";
+  const searchType = $("tuyaSearchType").value;
+  const fieldName = searchType === "deviceId" ? "设备 ID" : "生产UUID";
+  const query = isDevice ? $("tuyaUuid").value.trim() : "";
   if (isDevice) renderTuyaBinding(null);
-  if (isDevice && !uuid) {
-    message(statusId, "请输入设备生产UUID。", true);
+  if (isDevice && !query) {
+    message(statusId, "请输入" + fieldName + "。", true);
     $("tuyaUuid").focus();
     return;
   }
@@ -955,8 +973,8 @@ async function runTuyaAction(kind, download = false) {
     signal.throwIfAborted();
 
     if (isDevice) {
-      message(statusId, "正在「" + dc.label + "」按生产UUID搜索并读取绑定信息…");
-      const res = await runTuyaPhase(tab.id, { mode: "searchDevice", dataCenter: dc, uuid }, signal);
+      message(statusId, "正在「" + dc.label + "」按" + fieldName + "搜索并读取绑定信息…");
+      const res = await runTuyaPhase(tab.id, { mode: "searchDevice", dataCenter: dc, [searchType]: query }, signal);
       signal.throwIfAborted();
       if (dc.id !== tuyaPrefs.deviceCenter) {
         message(statusId, "数据中心已改变，请重新查找设备。", true);
@@ -975,7 +993,7 @@ async function runTuyaAction(kind, download = false) {
         return;
       }
       if (!res?.searched) {
-        message(statusId, res?.reason || "已填写生产UUID，请在页面点击搜索。", true);
+        message(statusId, res?.reason || "已填写" + fieldName + "，请在页面点击搜索。", true);
         return;
       }
       if (!res.verified) {
@@ -983,10 +1001,10 @@ async function runTuyaAction(kind, download = false) {
         return;
       }
       if (res.empty) {
-        message(statusId, "「" + dc.label + "」未查到该生产UUID对应的设备。");
+        message(statusId, "「" + dc.label + "」未查到该" + fieldName + "对应的设备。");
         return;
       }
-      const summary = "已打开「" + dc.label + "」，已按生产UUID「" + uuid + "」搜索。";
+      const summary = "已打开「" + dc.label + "」，已按" + fieldName + "「" + query + "」搜索。";
       if (!res.binding) {
         const reason = res.unbound ? "当前列表中没有已绑定设备。" : res.bindingError || "无法识别设备绑定状态，请在列表中核对。";
         message(statusId, summary + reason, !res.unbound);

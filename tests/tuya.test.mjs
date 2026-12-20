@@ -344,7 +344,7 @@ test("设备列表加载中不搜索，旧列表不变时仅重试一次并提�
   assert.equal(clicks, 2);
 });
 
-test("tuyaPage 设备查找切换生产UUID单选、输入UUID并点击搜索", async t => {
+test("tuyaPage 设备查找在生产UUID与设备 ID 之间双向切换并搜索", async t => {
   const root = new FakeElement("body");
   const firmwareInput = new FakeElement("input", { type: "text", placeholder: "固件版本" });
   const wrapper = new FakeElement("div", { class: "ant-input-affix-wrapper" });
@@ -383,6 +383,12 @@ test("tuyaPage 设备查找切换生产UUID单选、输入UUID并点击搜索", 
   assert.equal(firmwareInput.value, "");
   assert.ok(inputEvents >= 1);
   assert.equal(searchedValue, "生产UUID：uuideaf862b16bc7bd8d");
+
+  const byId = await serializedTuyaPage({ mode: "searchDevice", deviceId: " dev-A12 " });
+  assert.equal(byId.deviceIdTypeSelected, true);
+  assert.equal(byId.searched, true);
+  assert.equal(searchedValue, "设备ID：dev-A12");
+  assert.equal(firmwareInput.value, "");
 });
 
 test("tuyaPage 统一搜索容器内含单选面板且非 AntD 类名时不会误判，仍能切换生产UUID", async t => {

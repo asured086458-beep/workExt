@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>工作助手</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="panel.css">
+  <script src="vendor/leaflet/leaflet.js"></script>
   <script type="module" src="panel.js"></script>
 </head>
 <body>
@@ -180,7 +182,11 @@
       </nav>
       <section id="tuyaDeviceView" role="tabpanel" aria-labelledby="tuya-device">
         <label>数据中心<select id="tuyaDataCenter"></select></label>
-        <label>生产UUID<input id="tuyaUuid" placeholder="输入设备生产UUID，例如 uuideaf862b16bc7bd8d" autocomplete="off"></label>
+        <label>查找方式<select id="tuyaSearchType">
+          <option value="uuid">生产UUID</option>
+          <option value="deviceId">设备 ID</option>
+        </select></label>
+        <input id="tuyaUuid" aria-label="生产UUID" placeholder="输入设备生产UUID，例如 uuideaf862b16bc7bd8d" autocomplete="off" spellcheck="false">
         <button type="button" id="tuyaDeviceSearch" class="primary tuya-action">打开并搜索设备</button>
         <p id="tuyaDeviceStatus" role="status"></p>
         <dl id="tuyaBinding" aria-label="已绑定设备" hidden>
@@ -188,6 +194,28 @@
           <dt>绑定用户</dt><dd id="tuyaBoundUser"></dd>
           <dt>绑定 APP</dt><dd id="tuyaBoundApp"></dd>
         </dl>
+        <div id="fenceView">
+          <h3>电子围栏</h3>
+          <div class="segments" role="group" aria-label="围栏来源">
+            <button type="button" id="fenceDevice" aria-pressed="true">设备围栏</button>
+            <button type="button" id="fenceManual" aria-pressed="false">手动解析</button>
+          </div>
+          <div id="fenceEditor" hidden>
+            <label>围栏数据<textarea id="fenceRaw" rows="4" autocomplete="off" spellcheck="false" placeholder="粘贴 Base64、Hex 或 JSON 围栏数据（支持多围栏 JSON）"></textarea></label>
+            <div class="row">
+              <button type="button" id="fenceExample">填入示例</button>
+              <button type="button" id="fenceClear">清空</button>
+            </div>
+            <button type="button" class="primary" id="fenceParse">解析并显示地图</button>
+            <details id="fenceDecoded" hidden><summary>查看解码后的 JSON</summary><pre id="fenceJson"></pre></details>
+          </div>
+          <div class="row"><button type="button" id="fenceFit" hidden>显示全部</button></div>
+          <p id="fenceNotice" aria-live="polite"></p>
+          <div id="fenceMap" aria-label="围栏地图" hidden></div>
+          <div id="fenceList"></div>
+          <button id="fenceBaidu" type="button" hidden>在百度地图中绘制</button>
+          <small id="fenceHint" hidden></small>
+        </div>
       </section>
       <section id="tuyaLogView" role="tabpanel" aria-labelledby="tuya-log" hidden>
         <label>数据中心<select id="tuyaLogDataCenter"></select></label>

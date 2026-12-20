@@ -13,6 +13,11 @@ try {
   const jiraUrl = "https://jira.example/projects/TEST/issues/TEST-8";
   const calls = [], errors = [];
   const tuyaTabs = new Map();
+  const polygon = Buffer.from("0101000001a282d03af30201154643323133333035333635303235343138303339300102010412adb02647ecee6412adb02647ecfa6212ada28447ecfa6212ada28e47ecee64", "hex").toString("base64");
+  const circle = Buffer.from(JSON.stringify({ operation: 1, created_at_ms: 100, fence_count: 1, default_policy: 2,
+    fences: [{ fence_id: "test", enabled: true, inside_policy: 1, shape: 0, center: { lat_e7: 313372000, lon_e7: 1206705000 }, radius_mm: 20000 }]
+  })).toString("base64");
+  let baiduShapes;
   let nextTabId = 2;
   let moved = false;
   panel.on("pageerror", error => errors.push(error));
@@ -22,7 +27,8 @@ try {
     const url = new URL(req.url());
     if (url.origin === "https://panel.example") {
       const file = url.pathname.slice(1);
-      if (!["panel.html", "panel.css", "panel.js", "ai.js", "jira.js", "tuya.js", "log-export.js", "project.js", "analysis-cache.js", "review.js", "choices.js"].includes(file)) return route.abort();
+      if (!["panel.html", "panel.css", "panel.js", "ai.js", "jira.js", "tuya.js", "log-export.js", "project.js", "analysis-cache.js", "review.js", "choices.js",
+        "baidu-map.js", "fence.js", "fence-map.js", "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css"].includes(file)) return route.abort();
       return route.fulfill({
         body: await readFile(new URL("../extension/" + file, import.meta.url)),
         contentType: file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html"
@@ -75,6 +81,15 @@ try {
                   document.querySelector("#detail-id").textContent = "dev-A12";
                   document.querySelector("#detail-user").textContent = "test-user@example.invalid";
                   document.querySelector("#detail-app").textContent = "Test App";
+                  setTimeout(() => {
+                    document.querySelector(".ant-drawer ul").insertAdjacentHTML("beforeend",
+                      '<li><label>围栏信息</label><span>-</span></li>' +
+                      '<li><label>围栏2数据</label><span>${polygon}</span></li>' +
+                      '<li><label>围栏3信息</label><span>0102000001a282d03af3</span></li>' +
+                      '<li><label>围栏4信息</label><span>old</span></li>' +
+                      '<li><label>围栏5信息</label><span>old</span></li>' +
+                      '<li><label>围栏1信息</label><span>${circle}</span></li>');
+                  }, 300);
                 }, 350);
               };
               const selector = document.querySelector(".ant-select-selector");
@@ -100,6 +115,9 @@ try {
                 window.deviceSearchLog.push({ host: location.hostname, prefix: prefix.textContent.trim(), value: committed });
                 document.querySelector("table").classList.add("ant-spin-spinning");
                 setTimeout(() => {
+                  if (prefix.textContent === "设备ID：") {
+                    document.querySelector("tbody tr:not(.ant-table-measure-row)").remove();
+                  }
                   if (location.hostname === "us.platform.tuya.com") document.querySelector("#active-device").remove();
                   if (location.hostname === "platform.tuya.com") document.querySelector("#active-device td:last-child").replaceChildren();
                   for (const cell of document.querySelectorAll(".uuid-cell")) cell.textContent = "uuid****" + committed.slice(-4);
@@ -265,12 +283,14 @@ try {
     };
   });
   await panel.exposeFunction("invoke", (tabId, args) => {
+    if (tabId === 900) { baiduShapes = args; return true; }
     if (tabId === 1) return jira.evaluate(jiraPage, args);
     const page = tuyaTabs.get(tabId);
     if (!page) throw new Error("Tab not found");
     return page.evaluate(tuyaPage, args);
   });
   await panel.exposeFunction("openTab", async url => {
+    if (url === "https://map.baidu.com/") return { id: 900, url };
     const id = nextTabId++;
     const page = await context.newPage();
     page.on("pageerror", error => errors.push(error));
@@ -279,6 +299,7 @@ try {
     return { id, url: page.url(), status: "complete" };
   });
   await panel.exposeFunction("getTab", async tabId => {
+    if (tabId === 900) return { id: 900, url: "https://map.baidu.com/" };
     if (tabId === 1) return { id: 1, url: jira.url(), status: "complete" };
     const page = tuyaTabs.get(tabId);
     if (!page || page.isClosed()) throw new Error("Tab closed");
@@ -339,6 +360,25 @@ try {
   assert.ok(await panel.isHidden("#jiraView"));
   assert.ok(await panel.isVisible("#setup"));
   assert.ok(await panel.isHidden("#tuyaLogView"));
+  await panel.click("#fenceManual");
+  await panel.click("#fenceExample");
+  await panel.click("#fenceParse");
+  await panel.waitForSelector("#fenceMap .leaflet-overlay-pane path");
+  assert.match(await panel.innerText("#fenceList"), /安全区 · 4 个顶点 · JSON/);
+  assert.equal(JSON.parse(await panel.textContent("#fenceJson")).fences[0].vertices.length, 4);
+  if (process.env.MANUAL_PREVIEW) await panel.locator("#fenceView").screenshot({ path: process.env.MANUAL_PREVIEW });
+  await panel.fill("#fenceRaw", polygon);
+  assert.ok(await panel.isHidden("#fenceMap"));
+  await panel.click("#fenceParse");
+  assert.match(await panel.innerText("#fenceList"), /禁区 · 4 个顶点 · 二进制/);
+  await panel.fill("#fenceRaw", "bad!");
+  await panel.click("#fenceParse");
+  assert.match(await panel.innerText("#fenceNotice"), /无效/);
+  await panel.click("#fenceClear");
+  assert.equal(await panel.inputValue("#fenceRaw"), "");
+  assert.equal(await panel.textContent("#fenceJson"), "");
+  assert.equal(tuyaTabs.size, 0);
+  await panel.click("#fenceDevice");
   await panel.click("#setup");
   assert.ok(await panel.isVisible("#tuyaSettings"));
   assert.ok(await panel.isHidden("#tuyaView"));
@@ -369,12 +409,25 @@ try {
   assert.equal(await panel.inputValue("#tuyaDataCenter"), "EU");
   await panel.fill("#tuyaUuid", "uuideaf862b16bc7bd8d");
   await panel.click("#tuyaDeviceSearch");
-  await panel.getByText(/已打开「中欧数据中心」，已按生产UUID「uuideaf862b16bc7bd8d」搜索/).waitFor();
+  await panel.getByText(/已打开「中欧数据中心」，已按生产UUID「uuideaf862b16bc7bd8d」搜索/).waitFor({ timeout: 15000 });
   assert.deepEqual(await tuyaTabs.get(2).evaluate(() => window.deviceSearchLog), [
     { host: "eu.platform.tuya.com", prefix: "生产UUID：", value: "uuideaf862b16bc7bd8d" }
   ]);
   assert.deepEqual(await tuyaTabs.get(2).evaluate(() => window.detailClicks), ["dev-A12"]);
   assert.deepEqual(await panel.locator("#tuyaBinding dd").allTextContents(), ["dev-A12", "test-user@example.invalid", "Test App"]);
+  await panel.waitForSelector("#fenceMap .leaflet-overlay-pane path");
+  assert.equal(await panel.locator("#fenceMap .leaflet-overlay-pane path").count(), 2);
+  assert.ok(await panel.locator("#fenceMap .leaflet-overlay-pane path").evaluateAll(paths => paths.every(path => path.getBoundingClientRect().width > 10)));
+  assert.match(await panel.innerText("#fenceList"), /安全区 · 半径 20 m · JSON/);
+  assert.match(await panel.innerText("#fenceList"), /禁区 · 4 个顶点 · 二进制/);
+  if (process.env.FENCE_PREVIEW) await panel.locator("#fenceView").screenshot({ path: process.env.FENCE_PREVIEW });
+  await panel.click("#fenceList button:first-child");
+  await panel.click("#fenceFit");
+  assert.equal(baiduShapes, undefined);
+  await panel.click("#fenceBaidu");
+  await panel.getByText(/已在百度地图绘制围栏/).waitFor();
+  assert.deepEqual(baiduShapes.map(shape => shape.points.length), [96, 4]);
+  assert.deepEqual(Object.keys(baiduShapes[0]).sort(), ["color", "points"]);
   assert.doesNotMatch(await panel.evaluate(() => localStorage.settings), /dev-A12|test-user|Test App/);
   await panel.click("#tuya-log");
   assert.equal(await panel.inputValue("#tuyaDeviceId"), "dev-A12");
@@ -390,6 +443,8 @@ try {
   for (const [center, label, id, host] of [["US", "美西", 4, "us.platform.tuya.com"], ["CN", "中国", 5, "platform.tuya.com"]]) {
     await panel.selectOption("#tuyaDataCenter", center);
     assert.ok(await panel.isHidden("#tuyaBinding"));
+    assert.ok(await panel.isHidden("#fenceMap"));
+    assert.equal(await panel.locator("#fenceMap path").count(), 0);
     assert.equal(await panel.inputValue("#tuyaDeviceId"), "");
     await panel.click("#tuyaDeviceSearch");
     await panel.getByText("已打开「" + label + "数据中心」，已按生产UUID「uuideaf862b16bc7bd8d」搜索。").waitFor({ timeout: 10000 });
@@ -406,10 +461,28 @@ try {
       assert.equal(await panel.innerText("#tuyaBoundUser"), "未读取到");
     }
   }
+  await panel.selectOption("#tuyaSearchType", "deviceId");
+  assert.equal(await panel.inputValue("#tuyaUuid"), "");
+  assert.ok(await panel.isHidden("#tuyaBinding"));
+  assert.equal(await panel.inputValue("#tuyaDeviceId"), "");
+  await panel.click("#tuyaDeviceSearch");
+  assert.match(await panel.innerText("#tuyaDeviceStatus"), /请输入设备 ID/);
+  await panel.selectOption("#tuyaDataCenter", "EU");
+  await panel.fill("#tuyaUuid", "  dev-A12  ");
+  await panel.press("#tuyaUuid", "Enter");
+  await panel.getByText(/已按设备 ID「dev-A12」搜索/).waitFor({ timeout: 15000 });
+  assert.deepEqual(await tuyaTabs.get(6).evaluate(() => window.deviceSearchLog), [
+    { host: "eu.platform.tuya.com", prefix: "设备ID：", value: "dev-A12" }
+  ]);
+  assert.deepEqual(await tuyaTabs.get(6).evaluate(() => window.detailClicks), ["dev-A12"]);
+  assert.equal(await panel.innerText("#tuyaBoundUser"), "test-user@example.invalid");
+  assert.equal(await panel.locator("#fenceList button").count(), 2);
   await panel.click("#tuya-log");
+  assert.equal(await panel.inputValue("#tuyaDeviceId"), "dev-A12");
   await panel.fill("#tuyaDeviceId", "  dev-A12  ");
   assert.ok(await panel.isHidden("#tuyaLogSource"));
   await panel.click("#tuya-device");
+  await panel.selectOption("#tuyaSearchType", "uuid");
   await panel.fill("#tuyaUuid", "new-uuid");
   assert.ok(await panel.isHidden("#tuyaBinding"));
   assert.equal(await panel.inputValue("#tuyaDeviceId"), "  dev-A12  ");
@@ -428,6 +501,7 @@ try {
   await panel.click("#tuyaLogCancel");
   await panel.getByText(/已取消下载/).waitFor();
   assert.ok(await panel.isEnabled("#tuyaLogDownload"));
+  await Promise.all([...tuyaTabs.values()].map(page => page.close()));
   await panel.click("#tab-jira");
   assert.equal(await panel.getAttribute("#tab-jira", "aria-selected"), "true");
   await panel.click("#connectJira");
@@ -497,7 +571,7 @@ try {
     document.querySelector("#key-val").textContent = "TEST-9";
     document.querySelector("h1").textContent = "新问题";
   });
-  await panel.getByText("TEST-9").waitFor();
+  await panel.getByText("TEST-9", { exact: true }).waitFor({ timeout: 15000 });
   await panel.waitForSelector("#result");
   assert.equal(calls.length, 1);
   await jira.evaluate(() => { document.querySelector("h1").textContent = "Owner 权限异常"; });

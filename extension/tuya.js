@@ -341,6 +341,10 @@ export async function tuyaPage(request) {
     const loading = () => [...document.querySelectorAll(".ant-spin-spinning, .ant-spin-blur, .ant-btn-loading, .ant-table[aria-busy=true]")].some(visible);
     if (!searchBtn || loading()) return { waiting: true };
 
+    const byId = request.deviceId != null;
+    const query = (byId ? request.deviceId : request.uuid)?.trim();
+    const fieldName = byId ? "设备 ID" : "生产UUID";
+    if (!query) return { error: "请输入" + fieldName + "。" };
     const fieldLabels = [
       "设备id", "设备名称", "生产uuid", "产品id", "模组sn码", "设备sn码", "设备mac地址",
       "deviceid", "devicename", "productuuid", "uuid", "productid", "modulesn", "devicesn", "mac"
@@ -413,8 +417,9 @@ export async function tuyaPage(request) {
     let target = findCompositeInput();
     if (!target) return { waiting: true };
 
-    const isUuidLabel = raw => /^(?:生产uuid|productuuid)$/.test(norm(raw));
-    const isUuidOptionEl = el => visible(el) && !el.closest?.("tbody") && isUuidLabel(text(el));
+    const fieldPattern = byId ? /^(设备id|deviceid)$/ : /^(生产uuid|productuuid)$/;
+    const isSearchLabel = raw => fieldPattern.test(norm(raw));
+    const isSearchOption = el => visible(el) && !el.closest?.("tbody") && isSearchLabel(text(el));
     const isOptionChecked = el => {
       if (!el || el.isConnected === false) return false;
       const radio = el.matches?.("input[type=radio]") ? el : el.querySelector?.("input[type=radio]");
@@ -427,16 +432,20 @@ export async function tuyaPage(request) {
       if (hasCheckedClass(el)) return true;
       return [...el.querySelectorAll?.("*") || []].some(hasCheckedClass);
     };
-    const isPrefixUuid = info => {
-      if (info.prefix && isUuidLabel(text(info.prefix))) return true;
+    const hasSearchPrefix = info => {
+      if (info.prefix && isSearchLabel(text(info.prefix))) return true;
       if (info.wrapper) {
         const prefixHit = [...info.wrapper.querySelectorAll("span, div, label, button, p, b, strong")]
-          .some(el => !el.contains(info.input) && isPrefixNode(el, info.input) && isUuidLabel(text(el)));
+          .some(el => !el.contains(info.input) && isPrefixNode(el, info.input) && isSearchLabel(text(el)));
         if (prefixHit) return true;
       }
       return false;
     };
-    const otherFieldPattern = /设备id|设备名称|产品id|模组sn码|设备sn码|设备mac地址|deviceid|devicename|productid/i;
+    const otherFields = fieldLabels.filter(label => !isSearchLabel(label) && label !== "uuid");
+    const containsOtherField = el => {
+      const value = norm(text(el));
+      return otherFields.some(label => value.includes(label));
+    };
     const siblingFieldCount = el => {
       let cur = el.parentElement;
       for (let depth = 0; cur && depth < 5; cur = cur.parentElement, depth++) {
@@ -447,7 +456,7 @@ export async function tuyaPage(request) {
       }
       return 0;
     };
-    const collectUuidLeafElements = info => {
+    const collectSearchLeaves = info => {
       const notPrefix = el => {
         if (!el || el === info.prefix || info.prefix?.contains?.(el) || el.contains?.(info.input)) return false;
         if (el.closest?.("tbody, thead, th, script, style")) return false;
@@ -459,14 +468,14 @@ export async function tuyaPage(request) {
         const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
         let node;
         while ((node = walker.nextNode())) {
-          if (!isUuidLabel(node.nodeValue)) continue;
+          if (!isSearchLabel(node.nodeValue)) continue;
           const el = node.parentElement;
           if (el && notPrefix(el) && !leaves.includes(el)) leaves.push(el);
         }
       }
       if (!leaves.length) {
         for (const el of document.querySelectorAll("label, span, div, li, p, a, button")) {
-          if (el.children.length === 0 && isUuidLabel(text(el)) && notPrefix(el) && !leaves.includes(el)) leaves.push(el);
+          if (el.children.length === 0 && isSearchLabel(text(el)) && notPrefix(el) && !leaves.includes(el)) leaves.push(el);
         }
       }
       return leaves;
@@ -483,13 +492,13 @@ export async function tuyaPage(request) {
         : (optionEl.querySelector?.("input[type=radio]") ||
           (forInput?.type === "radio" ? forInput : null) ||
           siblingRadio ||
-          (!otherFieldPattern.test(norm(text(labelOrGroup))) ? labelOrGroup.querySelector?.("input[type=radio]") : null));
+          (!containsOtherField(labelOrGroup) ? labelOrGroup.querySelector?.("input[type=radio]") : null));
       const textEl = textElHint ||
-        [...optionEl.querySelectorAll("span, div")].find(el => el.children.length === 0 && isUuidLabel(text(el))) ||
+        [...optionEl.querySelectorAll("span, div")].find(el => el.children.length === 0 && isSearchLabel(text(el))) ||
         optionEl;
       return { optionEl, radioInput, textEl };
     };
-    const findUuidOptions = info => {
+    const findSearchOptions = info => {
       const notPrefix = el => {
         if (!el || el === info.prefix || info.prefix?.contains?.(el) || el.contains?.(info.input)) return false;
         if (el.closest?.("tbody, thead, th, script, style")) return false;
@@ -508,13 +517,13 @@ export async function tuyaPage(request) {
 
       const radioWrappers = [...document.querySelectorAll(
         "label, [class*=radio-wrapper], [class*=radio-item], [role=radio], [role=option], [role=menuitem], li"
-      )].filter(el => isUuidOptionEl(el) && notPrefix(el));
+      )].filter(el => isSearchOption(el) && notPrefix(el));
       for (const el of radioWrappers) addCandidate(el);
 
-      for (const leaf of collectUuidLeafElements(info).filter(visible)) {
+      for (const leaf of collectSearchLeaves(info).filter(visible)) {
         let opt = leaf;
         for (let cur = leaf.parentElement, depth = 0; cur && depth < 4; cur = cur.parentElement, depth++) {
-          if (!notPrefix(cur) || otherFieldPattern.test(norm(text(cur)))) break;
+          if (!notPrefix(cur) || containsOtherField(cur)) break;
           if (cur.matches?.("label, [role=radio], [class*=radio], li, button, [role=option], [role=menuitem]") ||
               cur.querySelector?.("input[type=radio]")) {
             opt = cur;
@@ -542,12 +551,12 @@ export async function tuyaPage(request) {
       return candidates.sort((a, b) => score(b) - score(a));
     };
 
-    const verifyUuidSelected = (info, found) => {
+    const verifySearchType = (info, found) => {
       const fresh = findCompositeInput() || info;
-      if (isPrefixUuid(fresh)) return { ok: true, info: fresh };
+      if (hasSearchPrefix(fresh)) return { ok: true, info: fresh };
       if (fresh.prefix) return { ok: false, info: fresh };
       if (found && (isOptionChecked(found.optionEl) || isOptionChecked(found.radioInput))) return { ok: true, info: fresh };
-      const liveOptions = findUuidOptions(fresh);
+      const liveOptions = findSearchOptions(fresh);
       if (liveOptions.some(item => isOptionChecked(item.optionEl) || isOptionChecked(item.radioInput))) return { ok: true, info: fresh };
       return { ok: false, info: fresh };
     };
@@ -585,14 +594,14 @@ export async function tuyaPage(request) {
       return false;
     };
 
-    let uuidTypeSelected = isPrefixUuid(target);
-    if (!uuidTypeSelected) {
+    let typeSelected = hasSearchPrefix(target);
+    if (!typeSelected) {
       dispatchFocus(target.input);
       triggerClick(target.input);
       let options = [];
       for (let i = 0; i < 14; i++) {
         await sleep(80);
-        options = findUuidOptions(target);
+        options = findSearchOptions(target);
         if (options.length) break;
         if (i === 3 && target.prefix) triggerClick(target.prefix);
         if (i === 6 && target.wrapper) triggerClick(target.wrapper);
@@ -637,54 +646,64 @@ export async function tuyaPage(request) {
             attempt();
             for (let j = 0; j < 4; j++) {
               await sleep(80);
-              const check = verifyUuidSelected(target, found);
+              const check = verifySearchType(target, found);
               target = check.info;
               if (check.ok) {
-                uuidTypeSelected = true;
+                typeSelected = true;
                 break;
               }
             }
-            if (uuidTypeSelected) break;
+            if (typeSelected) break;
           }
-          if (uuidTypeSelected) break;
+          if (typeSelected) break;
         }
       } else {
-        const check = verifyUuidSelected(target, null);
+        const check = verifySearchType(target, null);
         target = check.info;
-        uuidTypeSelected = check.ok;
+        typeSelected = check.ok;
       }
     }
 
-    if (!uuidTypeSelected) {
-      return { done: true, uuidTypeSelected, searched: false, reason: "未能切换到生产UUID，请在页面手动选择后搜索。" };
+    const selection = byId ? { deviceIdTypeSelected: typeSelected } : { uuidTypeSelected: typeSelected };
+    if (!typeSelected) {
+      return { done: true, ...selection, searched: false, reason: "未能切换到" + fieldName + "，请在页面手动选择后搜索。" };
     }
     if (!inTargetRegion()) return { waiting: true };
-    setNativeValue(target.input, request.uuid);
+    setNativeValue(target.input, query);
     // The radio search control commits the field asynchronously. A plain
     // click while it is focused can submit the previous (empty) form value.
     await sleep(150);
     target.input.blur?.();
     await sleep(500);
 
+    const rowDeviceId = (row, headers) => {
+      const log = row.querySelector('a[href*="deviceId="]');
+      const idColumn = headers.findIndex(h => /^(设备id|deviceid)$/.test(h));
+      const nameColumn = headers.findIndex(h => /^(设备名称id|devicenameid)$/.test(h));
+      const nameCell = row.children[nameColumn];
+      return (log && new URL(log.href).searchParams.get("deviceId")) ||
+        text(row.children[idColumn]) || text(nameCell?.children[1]) || text(nameCell).split(/\n/)[1]?.trim();
+    };
     const deviceResults = () => {
       for (const table of document.querySelectorAll("table")) {
         if (!visible(table)) continue;
-        const headers = [...table.querySelectorAll("thead th")].map(th => text(th));
-        const index = headers.findIndex(isUuidLabel);
+        const headers = [...table.querySelectorAll("thead th")].map(th => norm(text(th)));
+        const index = byId ? headers.findIndex(h => /^(设备名称id|devicenameid|设备id|deviceid)$/.test(h)) : headers.findIndex(isSearchLabel);
         if (index < 0) continue;
         if (table.querySelector(".ant-table-placeholder, .ant-empty")) return { state: "empty" };
         const rows = [...table.querySelectorAll("tbody tr")].filter(row =>
           !row.matches(".ant-table-measure-row") && visible(row) && text(row.children[index])
         );
         if (!rows.length) return { state: "pending" };
-        // The platform masks the middle of each UUID, e.g. uuid****da9a.
         const matched = rows.every(row => {
+          if (byId) return rowDeviceId(row, headers) === query;
+          // Only production UUIDs are masked by the platform.
           const value = text(row.children[index]);
-          if (!value.includes("*")) return value === request.uuid;
+          if (!value.includes("*")) return value === query;
           const [prefix, suffix] = value.split(/\*+/);
-          return suffix?.length >= 4 && request.uuid.startsWith(prefix) && request.uuid.endsWith(suffix);
+          return suffix?.length >= 4 && query.startsWith(prefix) && query.endsWith(suffix);
         });
-        return { state: matched ? "matched" : "mismatch", headers: headers.map(norm), rows };
+        return { state: matched ? "matched" : "mismatch", headers, rows };
       }
       return { state: "unknown" };
     };
@@ -696,12 +715,7 @@ export async function tuyaPage(request) {
         return { unbound };
       }
       const row = bound[0];
-      const log = row.querySelector('a[href*="deviceId="]');
-      const idColumn = headers.findIndex(h => /^(设备id|deviceid)$/.test(h));
-      const nameColumn = headers.findIndex(h => /^(设备名称id|devicenameid)$/.test(h));
-      const nameCell = row.children[nameColumn];
-      const deviceId = (log && new URL(log.href).searchParams.get("deviceId")) ||
-        text(row.children[idColumn]) || text(nameCell?.children[1]) || text(nameCell).split(/\n/)[1]?.trim();
+      const deviceId = rowDeviceId(row, headers);
       if (!deviceId || !/^[\w-]+$/.test(deviceId)) return { bindingError: "未能读取已绑定设备的 ID。" };
 
       const binding = { deviceId, multiple: bound.length > 1 };
@@ -721,17 +735,26 @@ export async function tuyaPage(request) {
           if (field(/^(设备id|deviceid)$/) !== deviceId) continue;
           binding.user = field(/^(绑定用户|bounduser)$/);
           binding.app = field(/^(绑定app|boundapp)$/);
-          if (binding.user && binding.app) return { binding };
+          const slots = Array(5).fill("");
+          for (const label of labels) {
+            const key = norm(text(label));
+            const number = key.match(/^(?:围栏|fence)([1-5])(?:数据|信息|data|info)?$/)?.[1];
+            const index = number ? Number(number) - 1 : ["246", "242", "243", "244", "245"].indexOf(key.replace(/^dp/, ""));
+            if (index >= 0) slots[index] = text(label.nextElementSibling).slice(0, 16385);
+          }
+          binding.slots = slots;
+          // Device DP values can arrive after the activation fields.
+          if (binding.user && binding.app && slots.every(v => v && v !== "-")) return { binding };
         }
       }
       return { binding };
     };
-    const failed = reason => ({ done: true, uuidTypeSelected, searched: false, reason });
+    const failed = reason => ({ done: true, ...selection, searched: false, reason });
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!inTargetRegion()) return { waiting: true };
       const live = findCompositeInput();
-      if (!live || live.input.value !== request.uuid || (live.prefix && !isPrefixUuid(live))) {
-        return failed("页面重置了生产UUID，请核对输入后重新搜索。");
+      if (!live || live.input.value !== query || (live.prefix && !hasSearchPrefix(live))) {
+        return failed("页面重置了" + fieldName + "，请核对输入后重新搜索。");
       }
       const btn = findSearchButton(live.input.closest("form") || document);
       if (loading() || isDisabled(btn)) return { waiting: true, reason: "设备列表或搜索按钮尚未就绪，请稍后重试。" };
@@ -747,16 +770,16 @@ export async function tuyaPage(request) {
         if (!inTargetRegion()) return { waiting: true };
         const results = deviceResults();
         const { state } = results;
-        if (state === "unknown" && before === "unknown") return { done: true, uuidTypeSelected, searched: true, verified: false };
+        if (state === "unknown" && before === "unknown") return { done: true, ...selection, searched: true, verified: false };
         if ((state === "matched" || state === "empty") && (sawLoading || before !== state)) {
           const info = state === "matched" ? await readBinding(results) : {};
-          return { done: true, uuidTypeSelected, searched: true, verified: true, empty: state === "empty", ...info };
+          return { done: true, ...selection, searched: true, verified: true, empty: state === "empty", ...info };
         }
         if (i >= 19) break;
       }
       if (loading()) return failed("设备列表仍在加载，请稍后核对查询结果。");
     }
-    return failed("已点击搜索并重试一次，未能确认列表已按生产UUID筛选，请在页面核对。");
+    return failed("已点击搜索并重试一次，未能确认列表已按" + fieldName + "筛选，请在页面核对。");
   }
 
   if (request.mode === "searchLog" || request.mode === "readLogPage") {
