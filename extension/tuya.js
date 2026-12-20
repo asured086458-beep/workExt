@@ -666,24 +666,65 @@ export async function tuyaPage(request) {
     target.input.blur?.();
     await sleep(500);
 
-    const resultState = () => {
+    const deviceResults = () => {
       for (const table of document.querySelectorAll("table")) {
         if (!visible(table)) continue;
-        const index = [...table.querySelectorAll("thead th")].findIndex(th => isUuidLabel(text(th)));
+        const headers = [...table.querySelectorAll("thead th")].map(th => text(th));
+        const index = headers.findIndex(isUuidLabel);
         if (index < 0) continue;
-        if (table.querySelector(".ant-table-placeholder, .ant-empty")) return "empty";
-        const values = [...table.querySelectorAll("tbody tr")]
-          .filter(row => !row.matches(".ant-table-measure-row"))
-          .map(row => text(row.children[index])).filter(Boolean);
-        if (!values.length) return "pending";
+        if (table.querySelector(".ant-table-placeholder, .ant-empty")) return { state: "empty" };
+        const rows = [...table.querySelectorAll("tbody tr")].filter(row =>
+          !row.matches(".ant-table-measure-row") && visible(row) && text(row.children[index])
+        );
+        if (!rows.length) return { state: "pending" };
         // The platform masks the middle of each UUID, e.g. uuid****da9a.
-        return values.every(value => {
+        const matched = rows.every(row => {
+          const value = text(row.children[index]);
           if (!value.includes("*")) return value === request.uuid;
           const [prefix, suffix] = value.split(/\*+/);
           return suffix?.length >= 4 && request.uuid.startsWith(prefix) && request.uuid.endsWith(suffix);
-        }) ? "matched" : "mismatch";
+        });
+        return { state: matched ? "matched" : "mismatch", headers: headers.map(norm), rows };
       }
-      return "unknown";
+      return { state: "unknown" };
+    };
+    const readBinding = async ({ headers, rows }) => {
+      const status = headers.findIndex(h => /^(设备状态|devicestatus)$/.test(h));
+      const bound = rows.filter(row => /已绑定|\bbound\b/i.test(text(row.children[status])));
+      if (!bound.length) {
+        const unbound = rows.every(row => /未绑定|\bunbound\b/i.test(text(row.children[status])));
+        return { unbound };
+      }
+      const row = bound[0];
+      const log = row.querySelector('a[href*="deviceId="]');
+      const idColumn = headers.findIndex(h => /^(设备id|deviceid)$/.test(h));
+      const nameColumn = headers.findIndex(h => /^(设备名称id|devicenameid)$/.test(h));
+      const nameCell = row.children[nameColumn];
+      const deviceId = (log && new URL(log.href).searchParams.get("deviceId")) ||
+        text(row.children[idColumn]) || text(nameCell?.children[1]) || text(nameCell).split(/\n/)[1]?.trim();
+      if (!deviceId || !/^[\w-]+$/.test(deviceId)) return { bindingError: "未能读取已绑定设备的 ID。" };
+
+      const binding = { deviceId, multiple: bound.length > 1 };
+      const details = [...row.querySelectorAll("a, button, [role=button]")].find(el =>
+        visible(el) && !isDisabled(el) && /^(详情|details)$/.test(norm(text(el)))
+      );
+      if (!details) return { binding };
+      triggerClick(details);
+      // The drawer may still show the previous device while the request is pending.
+      for (let i = 0; i < 50; i++) {
+        await sleep(120);
+        if (!inTargetRegion()) return { error: "数据中心已改变，请重新查找设备。" };
+        for (const drawer of document.querySelectorAll(".ant-drawer-open, .ant-modal, [role=dialog]")) {
+          if (drawer.querySelector(".ant-spin-spinning, [aria-busy=true]")) continue;
+          const labels = [...drawer.querySelectorAll("label, .ant-descriptions-item-label")].filter(visible);
+          const field = pattern => text(labels.find(el => pattern.test(norm(text(el))))?.nextElementSibling);
+          if (field(/^(设备id|deviceid)$/) !== deviceId) continue;
+          binding.user = field(/^(绑定用户|bounduser)$/);
+          binding.app = field(/^(绑定app|boundapp)$/);
+          if (binding.user && binding.app) return { binding };
+        }
+      }
+      return { binding };
     };
     const failed = reason => ({ done: true, uuidTypeSelected, searched: false, reason });
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -694,7 +735,7 @@ export async function tuyaPage(request) {
       }
       const btn = findSearchButton(live.input.closest("form") || document);
       if (loading() || isDisabled(btn)) return { waiting: true, reason: "设备列表或搜索按钮尚未就绪，请稍后重试。" };
-      const before = resultState();
+      const before = deviceResults().state;
       triggerClick(btn);
       let sawLoading = false;
       for (let i = 0; i < 80; i++) {
@@ -704,10 +745,12 @@ export async function tuyaPage(request) {
           continue;
         }
         if (!inTargetRegion()) return { waiting: true };
-        const state = resultState();
+        const results = deviceResults();
+        const { state } = results;
         if (state === "unknown" && before === "unknown") return { done: true, uuidTypeSelected, searched: true, verified: false };
         if ((state === "matched" || state === "empty") && (sawLoading || before !== state)) {
-          return { done: true, uuidTypeSelected, searched: true, verified: true, empty: state === "empty" };
+          const info = state === "matched" ? await readBinding(results) : {};
+          return { done: true, uuidTypeSelected, searched: true, verified: true, empty: state === "empty", ...info };
         }
         if (i >= 19) break;
       }

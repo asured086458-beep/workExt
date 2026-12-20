@@ -735,6 +735,22 @@ function renderTuyaPrefs() {
   renderTuyaTimeRanges();
 }
 
+function renderTuyaBinding(binding) {
+  $("tuyaBinding").hidden = !binding;
+  $("tuyaBoundId").textContent = binding?.deviceId || "";
+  $("tuyaBoundUser").textContent = binding ? binding.user || "未读取到" : "";
+  $("tuyaBoundApp").textContent = binding ? binding.app || "未读取到" : "";
+
+  // Clear only IDs supplied by the last lookup, leaving manual edits intact.
+  const source = $("tuyaLogSource");
+  if (binding || !source.hidden) {
+    $("tuyaDeviceId").value = binding?.deviceId || "";
+    source.hidden = !binding;
+    source.textContent = binding ? "已从「" + tuyaDataCenter(tuyaPrefs.deviceCenter).label + "」的设备查找结果填入，请核对日志数据中心。" : "";
+    message("tuyaLogStatus");
+  }
+}
+
 function initTuyaPanel() {
   $("tuyaLogDownload").onclick = () => runTuyaAction("log", true);
   $("tuyaLogCancel").onclick = () => {
@@ -763,6 +779,7 @@ function initTuyaPanel() {
     } finally {
       setSettingsBusy(false);
     }
+    if (previous.deviceCenter !== tuyaPrefs.deviceCenter) renderTuyaBinding(null);
     renderTuyaPrefs();
     if (!tuyaController) {
       message("tuyaDeviceStatus");
@@ -781,10 +798,15 @@ function initTuyaPanel() {
     const button = $(device ? "tuyaDeviceSearch" : "tuyaLogSearch");
     $(device ? "tuyaDataCenter" : "tuyaLogDataCenter").onchange = event => {
       saveTuyaPrefs({ [page + "Center"]: event.target.value }).catch(() => {});
+      if (device) renderTuyaBinding(null);
       message(status);
     };
     button.onclick = () => runTuyaAction(page);
-    input.oninput = () => message(status);
+    input.oninput = () => {
+      if (device) renderTuyaBinding(null);
+      else $("tuyaLogSource").hidden = true;
+      message(status);
+    };
     input.onkeydown = event => {
       if (event.key === "Enter" && !event.isComposing) {
         event.preventDefault();
@@ -900,6 +922,7 @@ async function runTuyaAction(kind, download = false) {
   const statusId = isDevice ? "tuyaDeviceStatus" : "tuyaLogStatus";
   const buttonId = isDevice ? "tuyaDeviceSearch" : download ? "tuyaLogDownload" : "tuyaLogSearch";
   const uuid = isDevice ? $("tuyaUuid").value.trim() : "";
+  if (isDevice) renderTuyaBinding(null);
   if (isDevice && !uuid) {
     message(statusId, "请输入设备生产UUID。", true);
     $("tuyaUuid").focus();
@@ -932,9 +955,13 @@ async function runTuyaAction(kind, download = false) {
     signal.throwIfAborted();
 
     if (isDevice) {
-      message(statusId, "正在核对「" + dc.label + "」并按生产UUID搜索…");
+      message(statusId, "正在「" + dc.label + "」按生产UUID搜索并读取绑定信息…");
       const res = await runTuyaPhase(tab.id, { mode: "searchDevice", dataCenter: dc, uuid }, signal);
       signal.throwIfAborted();
+      if (dc.id !== tuyaPrefs.deviceCenter) {
+        message(statusId, "数据中心已改变，请重新查找设备。", true);
+        return;
+      }
       if (res?.loginRequired) {
         message(statusId, "请先在打开的页面登录涂鸦开发者平台，登录后重新点击。", true);
         return;
@@ -959,7 +986,16 @@ async function runTuyaAction(kind, download = false) {
         message(statusId, "「" + dc.label + "」未查到该生产UUID对应的设备。");
         return;
       }
-      message(statusId, "已打开「" + dc.label + "」，已按生产UUID「" + uuid + "」搜索。");
+      const summary = "已打开「" + dc.label + "」，已按生产UUID「" + uuid + "」搜索。";
+      if (!res.binding) {
+        const reason = res.unbound ? "当前列表中没有已绑定设备。" : res.bindingError || "无法识别设备绑定状态，请在列表中核对。";
+        message(statusId, summary + reason, !res.unbound);
+        return;
+      }
+      renderTuyaBinding(res.binding);
+      const partial = !res.binding.user || !res.binding.app;
+      const multiple = res.binding.multiple ? "找到多台已绑定设备，已选取第一台。" : "";
+      message(statusId, summary + multiple + "设备 ID 已填入 Log 查看。" + (partial ? "未读全绑定信息，请在设备详情中核对。" : ""), partial);
       return;
     }
 

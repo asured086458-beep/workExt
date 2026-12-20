@@ -183,10 +183,16 @@
         <label>生产UUID<input id="tuyaUuid" placeholder="输入设备生产UUID，例如 uuideaf862b16bc7bd8d" autocomplete="off"></label>
         <button type="button" id="tuyaDeviceSearch" class="primary tuya-action">打开并搜索设备</button>
         <p id="tuyaDeviceStatus" role="status"></p>
+        <dl id="tuyaBinding" aria-label="已绑定设备" hidden>
+          <dt>设备 ID</dt><dd id="tuyaBoundId"></dd>
+          <dt>绑定用户</dt><dd id="tuyaBoundUser"></dd>
+          <dt>绑定 APP</dt><dd id="tuyaBoundApp"></dd>
+        </dl>
       </section>
       <section id="tuyaLogView" role="tabpanel" aria-labelledby="tuya-log" hidden>
         <label>数据中心<select id="tuyaLogDataCenter"></select></label>
         <label>设备 ID（下载时必填）<input id="tuyaDeviceId" placeholder="输入设备 ID，留空仅按时间查询" autocomplete="off" spellcheck="false"></label>
+        <small id="tuyaLogSource" hidden></small>
         <div class="field-label">快捷时间段</div>
         <div id="tuyaTimeRanges" class="time-presets" role="group" aria-label="快捷时间段"></div>
         <button type="button" id="tuyaLogSearch" class="primary tuya-action">打开并查看 Log</button>

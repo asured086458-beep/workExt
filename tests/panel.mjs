@@ -46,9 +46,19 @@ try {
             </div>
             <button id="search-btn" type="button">搜索</button>
             </form>
-            <table><thead><tr><th>设备名称/ID</th><th>生产UUID</th></tr></thead>
-              <tbody><tr class="ant-table-measure-row"><td></td><td></td></tr><tr><td>tracker</td><td id="uuid-cell">uuid****0000</td></tr></tbody>
+            <table><thead><tr><th>设备名称/ID</th><th>设备状态</th><th>生产UUID</th><th>操作</th></tr></thead>
+              <tbody><tr class="ant-table-measure-row"><td></td><td></td><td></td><td></td></tr>
+                <tr><td><div>tracker</div><div>old-device</div></td><td>未绑定|在线</td><td class="uuid-cell">uuid****0000</td>
+                  <td><a onclick="window.detailClicks.push('wrong')">详情</a></td></tr>
+                <tr id="active-device"><td><div>tracker</div><div>dev-A12</div></td><td>已绑定|离线</td><td class="uuid-cell">uuid****0000</td>
+                  <td><a href="/device/log/?deviceId=dev-A12">日志</a><a id="details">详情</a></td></tr>
+              </tbody>
             </table>
+            <div class="ant-drawer ant-drawer-open" hidden><ul>
+              <li><label>设备ID</label><span id="detail-id">old-device</span></li>
+              <li><label>绑定用户</label><span id="detail-user">previous</span></li>
+              <li><label>绑定APP</label><span id="detail-app">previous</span></li>
+            </ul></div>
             <div id="search-popover" class="ant-popover ant-popover-hidden">
               <label class="ant-radio-wrapper"><input type="radio" name="qtype" checked><span>设备ID</span></label>
               <label class="ant-radio-wrapper"><input type="radio" name="qtype"><span>设备名称</span></label>
@@ -57,6 +67,16 @@ try {
             </div>
             <script>
               window.deviceSearchLog = [];
+              window.detailClicks = [];
+              document.querySelector("#details").onclick = () => {
+                window.detailClicks.push("dev-A12");
+                document.querySelector(".ant-drawer").hidden = false;
+                setTimeout(() => {
+                  document.querySelector("#detail-id").textContent = "dev-A12";
+                  document.querySelector("#detail-user").textContent = "test-user@example.invalid";
+                  document.querySelector("#detail-app").textContent = "Test App";
+                }, 350);
+              };
               const selector = document.querySelector(".ant-select-selector");
               selector.textContent = location.hostname === "platform.tuya.com" ? "中国数据中心" :
                 location.hostname === "us.platform.tuya.com" ? "美西数据中心" : "中欧数据中心";
@@ -80,7 +100,9 @@ try {
                 window.deviceSearchLog.push({ host: location.hostname, prefix: prefix.textContent.trim(), value: committed });
                 document.querySelector("table").classList.add("ant-spin-spinning");
                 setTimeout(() => {
-                  document.querySelector("#uuid-cell").textContent = "uuid****" + committed.slice(-4);
+                  if (location.hostname === "us.platform.tuya.com") document.querySelector("#active-device").remove();
+                  if (location.hostname === "platform.tuya.com") document.querySelector("#active-device td:last-child").replaceChildren();
+                  for (const cell of document.querySelectorAll(".uuid-cell")) cell.textContent = "uuid****" + committed.slice(-4);
                   document.querySelector("table").classList.remove("ant-spin-spinning");
                 }, 250);
               });
@@ -342,7 +364,7 @@ try {
   await panel.setViewportSize({ width: 300, height: 600 });
   assert.ok(await panel.evaluate(() => document.querySelector("main").scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth));
   await panel.setViewportSize({ width: 380, height: 850 });
-  await panel.fill("#tuyaDeviceId", "  dev-A12  ");
+  await panel.fill("#tuyaDeviceId", "old-input");
   await panel.click("#tuya-device");
   assert.equal(await panel.inputValue("#tuyaDataCenter"), "EU");
   await panel.fill("#tuyaUuid", "uuideaf862b16bc7bd8d");
@@ -351,7 +373,13 @@ try {
   assert.deepEqual(await tuyaTabs.get(2).evaluate(() => window.deviceSearchLog), [
     { host: "eu.platform.tuya.com", prefix: "生产UUID：", value: "uuideaf862b16bc7bd8d" }
   ]);
+  assert.deepEqual(await tuyaTabs.get(2).evaluate(() => window.detailClicks), ["dev-A12"]);
+  assert.deepEqual(await panel.locator("#tuyaBinding dd").allTextContents(), ["dev-A12", "test-user@example.invalid", "Test App"]);
+  assert.doesNotMatch(await panel.evaluate(() => localStorage.settings), /dev-A12|test-user|Test App/);
   await panel.click("#tuya-log");
+  assert.equal(await panel.inputValue("#tuyaDeviceId"), "dev-A12");
+  assert.match(await panel.innerText("#tuyaLogSource"), /中欧数据中心/);
+  assert.equal(await panel.inputValue("#tuyaLogDataCenter"), "US");
   await panel.press("#tuyaDeviceId", "Enter");
   await panel.getByText(/已打开「美西数据中心」，已填入设备 ID，已按「近 7 天」搜索日志/).waitFor();
   assert.deepEqual(await tuyaTabs.get(3).evaluate(() => window.logSearchLog), [
@@ -361,12 +389,30 @@ try {
   await panel.click("#tuya-device");
   for (const [center, label, id, host] of [["US", "美西", 4, "us.platform.tuya.com"], ["CN", "中国", 5, "platform.tuya.com"]]) {
     await panel.selectOption("#tuyaDataCenter", center);
+    assert.ok(await panel.isHidden("#tuyaBinding"));
+    assert.equal(await panel.inputValue("#tuyaDeviceId"), "");
     await panel.click("#tuyaDeviceSearch");
     await panel.getByText("已打开「" + label + "数据中心」，已按生产UUID「uuideaf862b16bc7bd8d」搜索。").waitFor({ timeout: 10000 });
     assert.deepEqual(await tuyaTabs.get(id).evaluate(() => window.deviceSearchLog), [
       { host, prefix: "生产UUID：", value: "uuideaf862b16bc7bd8d" }
     ]);
+    assert.deepEqual(await tuyaTabs.get(id).evaluate(() => window.detailClicks), []);
+    if (center === "US") {
+      assert.match(await panel.innerText("#tuyaDeviceStatus"), /没有已绑定设备/);
+      assert.equal(await panel.inputValue("#tuyaDeviceId"), "");
+    } else {
+      assert.match(await panel.innerText("#tuyaDeviceStatus"), /未读全绑定信息/);
+      assert.equal(await panel.inputValue("#tuyaDeviceId"), "dev-A12");
+      assert.equal(await panel.innerText("#tuyaBoundUser"), "未读取到");
+    }
   }
+  await panel.click("#tuya-log");
+  await panel.fill("#tuyaDeviceId", "  dev-A12  ");
+  assert.ok(await panel.isHidden("#tuyaLogSource"));
+  await panel.click("#tuya-device");
+  await panel.fill("#tuyaUuid", "new-uuid");
+  assert.ok(await panel.isHidden("#tuyaBinding"));
+  assert.equal(await panel.inputValue("#tuyaDeviceId"), "  dev-A12  ");
   await panel.click("#tuya-log");
   const downloadPromise = panel.waitForEvent("download", { timeout: 15000 });
   await panel.click("#tuyaLogDownload");

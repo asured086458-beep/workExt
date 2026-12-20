@@ -139,6 +139,16 @@ pre { white-space: pre-wrap; max-height: 240px; overflow: auto; font: 12px/1.55 
   font-weight: 600;
 }
 .tuya-action { margin-top: 14px }
+#tuyaBinding {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 14px;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+#tuyaBinding dt { color: var(--muted) }
+#tuyaBinding dd { margin: 0; user-select: all }
+#tuyaBoundId { font-family: ui-monospace, monospace; color: var(--accent) }
 .log-export { width: 100%; margin-top: 9px; color: var(--accent); border-color: var(--accent) }
 #tuyaLogCancel { color: #94411e; border-color: #d8b69e }
 [role=status]:not(:empty) { padding: 9px 12px; background: #e1efea; color: var(--accent); border-radius: 8px; margin: 10px 0 }
