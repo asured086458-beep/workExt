@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="icons/32.png">
   <title>工作助手</title>
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="panel.css">
@@ -11,7 +12,7 @@
 </head>
 <body>
   <header>
-    <svg class="brand" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#115d55"/><path d="m7 16 6 6 11-12" stroke="#b8f6d2" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <img class="brand" src="icons/briefcase.svg" alt="" width="30" height="30">
     <h1 id="title">Jira 择流</h1>
     <span id="mode">手动分析</span>
     <button id="refresh" class="icon" title="重新读取当前问题" aria-label="重新读取当前问题">
@@ -21,6 +22,9 @@
       <svg viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h9m4 0h3"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg>
       <span id="setupLabel">设置</span>
     </button>
+    <button id="collapseBall" class="icon" type="button" title="收起到悬浮球" aria-label="收起到悬浮球" hidden>
+      <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+    </button>
   </header>
   <nav id="mainTabs" class="tabs" role="tablist" aria-label="主功能切换">
     <button id="tab-jira" type="button" role="tab" aria-selected="true" aria-controls="jiraView" class="tab">JIRA</button>
@@ -28,6 +32,7 @@
   </nav>
   <main>
     <div id="settingsView" hidden>
+      <label class="toggle" id="ballSetting"><input id="ballEnabled" type="checkbox">在网页上显示工作助手悬浮球</label>
       <nav class="segments" role="tablist" aria-label="模块设置">
         <button id="settings-jira" type="button" role="tab" aria-controls="settings">JIRA 连接</button>
         <button id="settings-tuya" type="button" role="tab" aria-controls="tuyaSettings">TUYA 偏好</button>

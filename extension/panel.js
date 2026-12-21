@@ -20,7 +20,17 @@ const isRegression = action => /^regression\s*test$/i.test(action?.name?.trim())
 const releaseFields = ["fixVersions", "hardwareVersion", "releaseTest"];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const defaults = { jira: $("jira").value, endpoint: "", key: "", model: "" };
-const storedState = await chrome.storage.local.get(["connection", "activeTab", "tuya", "snTable"]);
+const storedState = await chrome.storage.local.get(["connection", "activeTab", "tuya", "snTable", "ballEnabled"]);
+const sourceWindow = Number(new URLSearchParams(location.search).get("sourceWindow"));
+if (sourceWindow) {
+  $("collapseBall").hidden = false;
+  $("collapseBall").onclick = async () => {
+    const popup = await chrome.windows.getCurrent();
+    await chrome.windows.update(popup.id, { state: "minimized" });
+  };
+}
+$("ballEnabled").checked = storedState.ballEnabled !== false;
+$("ballEnabled").onchange = () => chrome.storage.local.set({ ballEnabled: $("ballEnabled").checked });
 let uuidBySn = defaultSnTable;
 let settings = storedState.connection;
 let activeTabName = normalizeActiveTab(storedState.activeTab);
@@ -199,7 +209,8 @@ $("clear").onclick = async () => {
 $("refresh").onclick = () => { reset(); poll(); };
 
 async function activeTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const scope = sourceWindow ? { windowId: sourceWindow } : { currentWindow: true };
+  const [tab] = await chrome.tabs.query({ active: true, ...scope });
   return tab;
 }
 
@@ -316,6 +327,7 @@ function selectedAction() {
 }
 
 chrome.storage.local.onChanged.addListener(changes => {
+  if (changes.ballEnabled) $("ballEnabled").checked = changes.ballEnabled.newValue !== false;
   if (!issue) return;
   for (const action of issue.transitions) {
     const key = choiceKey(settings.jira, issue.key, action);
@@ -1085,7 +1097,7 @@ async function runTuyaAction(kind, download = false) {
       throw new Error("未获得 " + new URL(dc.origin).host + " 站点访问权限。");
     }
     signal.throwIfAborted();
-    const tab = await chrome.tabs.create({ url: targetUrl, active: true });
+    const tab = await chrome.tabs.create({ url: targetUrl, active: true, windowId: sourceWindow || undefined });
     await waitForTabReady(tab.id, signal);
     signal.throwIfAborted();
 
@@ -1208,4 +1220,19 @@ initTuyaPanel();
 chrome.tabs.onActivated.addListener(poll);
 document.addEventListener("visibilitychange", poll);
 setInterval(poll, 1500);
-selectTab(activeTabName, false);
+function openShortcut(target) {
+  if (!["jira", "tuya", "device", "log"].includes(target)) return;
+  selectTab(target === "jira" ? "jira" : "tuya");
+  if (target === "device" || target === "log") $("tuya-" + target).click();
+}
+
+const initialTarget = sourceWindow && new URLSearchParams(location.search).get("target");
+if (initialTarget) openShortcut(initialTarget);
+else selectTab(activeTabName, false);
+if (sourceWindow) {
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message.type !== "ball-navigate" || message.windowId !== sourceWindow) return;
+    openShortcut(message.target);
+    respond(true);
+  });
+}

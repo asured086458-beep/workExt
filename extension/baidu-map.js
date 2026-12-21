@@ -154,7 +154,8 @@ export async function openBaidu(fences, signal) {
   const granted = await chrome.permissions.request({ origins: [BAIDU_ORIGIN] });
   if (!granted) throw new Error("请允许访问百度地图后再试。");
   signal.throwIfAborted();
-  const tab = await chrome.tabs.create({ url: "https://map.baidu.com/", active: true });
+  const sourceWindow = Number(new URLSearchParams(location.search).get("sourceWindow"));
+  const tab = await chrome.tabs.create({ url: "https://map.baidu.com/", active: true, windowId: sourceWindow || undefined });
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     signal.throwIfAborted();

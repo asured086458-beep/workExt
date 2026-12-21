@@ -82,12 +82,21 @@ button svg { width: 19px; fill: none; stroke: currentColor; stroke-linecap: roun
 .primary { background: var(--accent); color: white; border: none; width: 100%; padding: 11px; font-size: 14px }
 .primary:hover { background: #0d4d46 }
 main { padding: 16px; width: 100%; max-width: 580px; margin: 0 auto; flex: 1; overflow: auto }
+main:has(> #tuyaView:not([hidden])) { scroll-padding-top: 74px }
+#tuyaView > .segments {
+  position: sticky;
+  top: 16px;
+  z-index: 1;
+  box-shadow: 0 -4px 0 16px #f5f7f6;
+}
+#tuyaView > section { isolation: isolate }
 section { border: 1px solid var(--line); background: white; border-radius: 13px; padding: 15px; margin-bottom: 12px }
 section > :first-child { margin-top: 0 }
 p, small, details { color: var(--muted); margin-top: 8px; font-size: 13px; white-space: pre-wrap }
 small { display: block; font-size: 12px }
 #settings > p, #settings > .row { margin: 10px 0 16px }
 #tuyaConfigNotice + section { margin-top: 16px }
+#ballSetting { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: white; border: 1px solid var(--line) }
 #tuyaSettings .row { margin-top: 12px; flex-wrap: wrap }
 #clear { color: #a44322; margin-left: auto }
 .project strong { flex: 1; min-width: 0; font-size: 13px; color: var(--accent) }
@@ -170,6 +179,7 @@ pre { white-space: pre-wrap; max-height: 240px; overflow: auto; font: 12px/1.55 
 }
 @media (max-width: 330px) {
   main, section { padding: 10px }
+  #tuyaView > .segments { top: 10px; box-shadow: 0 0 0 10px #f5f7f6 }
   .tabs { padding: 6px 10px 0 }
   .row { flex-wrap: wrap }
   .grid { grid-template-columns: 1fr }

@@ -1,7 +1,12 @@
 {
   "manifest_version": 3,
   "name": "工作助手 · JIRA & TUYA",
-  "version": "1.8.0",
+  "version": "1.10.0",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "web_accessible_resources": [{
+    "resources": ["icons/briefcase.svg"],
+    "matches": ["https://*/*", "http://*/*"]
+  }],
   "description": "集成 Jira 择流 AI 助手与涂鸦设备查找、设备日志快捷查询。",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "scripting", "storage"],
@@ -15,7 +20,15 @@
     "https://sg.platform.tuya.com/*"
   ],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "content_scripts": [{
+    "matches": ["https://*/*", "http://*/*"],
+    "js": ["floating.js"],
+    "run_at": "document_idle"
+  }],
   "background": { "service_worker": "worker.js", "type": "module" },
-  "action": { "default_title": "打开工作助手" },
+  "action": {
+    "default_title": "打开工作助手",
+    "default_icon": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png" }
+  },
   "side_panel": { "default_path": "panel.html" }
 }

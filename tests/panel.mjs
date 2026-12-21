@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
 import { jiraPage } from "../extension/jira.js";
 import { tuyaPage } from "../extension/tuya.js";
@@ -28,6 +29,9 @@ try {
     const url = new URL(req.url());
     if (url.origin === "https://panel.example") {
       const file = url.pathname.slice(1);
+      if (file === "icons/briefcase.svg" || file === "icons/32.png") {
+        return route.fulfill({ path: fileURLToPath(new URL("../extension/" + file, import.meta.url)) });
+      }
       if (!["panel.html", "panel.css", "panel.js", "ai.js", "jira.js", "tuya.js", "log-export.js", "project.js", "analysis-cache.js", "review.js", "choices.js",
         "tuya-sn.js", "sn-import.js", "baidu-map.js", "fence.js", "fence-map.js", "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css"].includes(file)) return route.abort();
       return route.fulfill({
@@ -450,6 +454,22 @@ with zipfile.ZipFile(sys.stdout.buffer, "w", zipfile.ZIP_DEFLATED) as z:
   assert.equal(await panel.getAttribute("#tab-tuya", "aria-selected"), "true");
   assert.ok(await panel.isVisible("#tuyaLogView"));
   assert.equal(await panel.inputValue("#tuyaLogDataCenter"), "US");
+  for (const [width, tab] of [[380, "tuya-log"], [300, "tuya-device"]]) {
+    await panel.setViewportSize({ width, height: 410 });
+    await panel.click("#" + tab);
+    const pinned = await panel.evaluate(() => {
+      const main = document.querySelector("main");
+      const buttons = [...document.querySelectorAll("#tuyaView > .segments button")];
+      const top = buttons[0].getBoundingClientRect().top;
+      main.scrollTop = main.scrollHeight;
+      return main.scrollTop > 0 && buttons.every(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.top === top && document.elementFromPoint(rect.left + 8, top + 10) === button;
+      });
+    });
+    assert.ok(pinned, tab + " stays visible and clickable while scrolling");
+  }
+  await panel.click("#tuya-log");
   await panel.setViewportSize({ width: 300, height: 600 });
   assert.ok(await panel.evaluate(() => document.querySelector("main").scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth));
   await panel.setViewportSize({ width: 380, height: 850 });
