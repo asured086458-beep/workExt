@@ -184,6 +184,15 @@ try {
               };
               document.querySelector("#log-search-btn").addEventListener("click", () => {
                 window.logSearchLog.push({ host: location.hostname, range: [...committed], deviceId: document.querySelector("#log-target").value });
+                if (document.querySelector("#log-target").value === "missing+id&1") {
+                  setTimeout(() => {
+                    const notice = document.createElement("div");
+                    notice.className = "ant-message-error";
+                    notice.textContent = "未查询到该设备";
+                    document.body.append(notice);
+                  }, 500);
+                  return;
+                }
                 displayPage(0);
               });
             </script>
@@ -299,6 +308,9 @@ try {
     await page.goto(url);
     return { id, url: page.url(), status: "complete" };
   });
+  await panel.exposeFunction("updateTab", async (tabId, url) => {
+    await tuyaTabs.get(tabId).goto(url);
+  });
   await panel.exposeFunction("getTab", async tabId => {
     if (tabId === 900) return { id: 900, url: "https://map.baidu.com/" };
     if (tabId === 1) return { id: 1, url: jira.url(), status: "complete" };
@@ -329,6 +341,7 @@ try {
       tabs: {
         query: async () => [{ id: 1, url }],
         create: async ({ url: targetUrl }) => window.openTab(targetUrl),
+        update: async (tabId, { url }) => window.updateTab(tabId, url),
         get: async tabId => window.getTab(tabId),
         onActivated: { addListener() {} }
       },
@@ -560,6 +573,12 @@ with zipfile.ZipFile(sys.stdout.buffer, "w", zipfile.ZIP_DEFLATED) as z:
   await panel.click("#tuyaLogCancel");
   await panel.getByText(/已取消下载/).waitFor();
   assert.ok(await panel.isEnabled("#tuyaLogDownload"));
+  const fallbackTab = nextTabId;
+  await panel.fill("#tuyaDeviceId", " missing+id&1 ");
+  await panel.click("#tuyaLogSearch");
+  await panel.getByText(/已改用设备 ID 直达「美西数据中心」日志页/).waitFor({ timeout: 12000 });
+  assert.equal(nextTabId, fallbackTab + 1);
+  assert.equal(tuyaTabs.get(fallbackTab).url(), "https://us.platform.tuya.com/device/log?deviceId=missing%2Bid%261");
   await Promise.all([...tuyaTabs.values()].map(page => page.close()));
   await panel.click("#tab-jira");
   assert.equal(await panel.getAttribute("#tab-jira", "aria-selected"), "true");

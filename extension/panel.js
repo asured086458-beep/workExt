@@ -1022,7 +1022,7 @@ async function runTuyaPhase(tabId, args, signal, maxAttempts = 32) {
     if (res && !res.waiting) return res;
     if (res?.advanced) advance = false;
     if (res?.switched) waitForSwitch = true;
-    if (i === maxAttempts - 1 && res?.reason) return { error: res.reason };
+    if (i === maxAttempts - 1 && res?.reason) return { ...res, error: res.reason };
     await pause(500);
   }
   return { timeout: true };
@@ -1142,11 +1142,26 @@ async function runTuyaAction(kind, download = false) {
       startDate: range.startDate, endDate: range.endDate
     };
     const res = await runTuyaPhase(tab.id, {
-      mode: "searchLog", dataCenter: dc, deviceId, timeRange: timePayload
+      mode: "searchLog", dataCenter: dc, deviceId, timeRange: timePayload, verifyLogDevice: !download
     }, signal);
     signal.throwIfAborted();
     if (res?.loginRequired) {
       message(statusId, "请先在打开的页面登录涂鸦开发者平台，登录后重新点击。", true);
+      return;
+    }
+    if (!download && deviceId && (res?.deviceMissing || res?.deviceIdApplied === false || res?.timeout ||
+        (res?.timeApplied && !res.searched))) {
+      const current = await chrome.tabs.get(tab.id);
+      signal.throwIfAborted();
+      const url = new URL(targetUrl);
+      const page = new URL(current.url || "about:blank");
+      if (page.origin !== url.origin || page.pathname.replace(/\/$/, "") !== url.pathname) {
+        message(statusId, "日志页面已切换，已停止自动跳转。", true);
+        return;
+      }
+      url.searchParams.set("deviceId", deviceId);
+      await chrome.tabs.update(tab.id, { url: url.href });
+      message(statusId, "未能通过页面搜索设备，已改用设备 ID 直达「" + dc.label + "」日志页，请核对时间段。");
       return;
     }
     if (res?.error) {

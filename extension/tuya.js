@@ -942,7 +942,7 @@ export async function tuyaPage(request) {
 
     if (deviceId) {
       const input = findDeviceInput();
-      if (!input) return { waiting: true, reason: "未识别到唯一的设备 ID 输入框，请在日志页手动填写并搜索。" };
+      if (!input) return { waiting: true, deviceIdApplied: false, reason: "未识别到唯一的设备 ID 输入框，请在日志页手动填写并搜索。" };
       if (input.value !== deviceId) {
         setNativeValue(input, deviceId);
         input.blur?.();
@@ -1063,6 +1063,26 @@ export async function tuyaPage(request) {
     }
     triggerClick(btn);
     await sleep(250);
+    if (request.verifyLogDevice && deviceId) {
+      // Device errors can arrive asynchronously, after the form accepted the ID.
+      for (let attempt = 0; attempt < 20; attempt++) {
+        if (!inTargetRegion() || !/^\/device\/log\/?$/.test(location.pathname)) break;
+        const notices = document.querySelectorAll(
+          ".ant-message, .ant-message-error, .ant-alert, .ant-alert-error, .ant-notification, .ant-form-item-explain-error, .ant-legacy-form-explain, " +
+          ".ty-message, .ty-alert, [role=alert], .ant-empty, .ant-table-placeholder, .ty-empty"
+        );
+        const missing = [...notices].some(el => visible(el) &&
+          /(?:未找到|未查到|未查询到|找不到|搜索不到|未搜索到|没有找到|未匹配到).{0,16}设备|设备.{0,16}(?:不存在|未找到|无效|不正确)|device.{0,24}(?:not found|does not exist|doesn't exist)|no (?:matching )?devices? found/i.test(text(el)));
+        if (missing) return { ...result, searched: true, deviceMissing: true };
+        const loading = [...document.querySelectorAll(".ant-spin-spinning, .ant-spin-blur, .ant-btn-loading, [aria-busy=true]")].some(visible);
+        if (!loading) {
+          const value = findDeviceInput()?.value.trim();
+          if (value === "" && attempt >= 3) return { ...result, searched: true, deviceIdApplied: false };
+          if ([...document.querySelectorAll("tbody tr:not(.ant-table-placeholder):not(.ant-table-measure-row)")].some(visible)) break;
+        }
+        await sleep(250);
+      }
+    }
     if (rangeInputs && !matchesRange()) {
       return { ...result, timeApplied: false, searched: true, error: "搜索后页面重置了时间段，请在日志页核对起止时间。" };
     }
