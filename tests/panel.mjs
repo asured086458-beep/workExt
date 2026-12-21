@@ -443,10 +443,12 @@ with zipfile.ZipFile(sys.stdout.buffer, "w", zipfile.ZIP_DEFLATED) as z:
   await panel.selectOption("#prefLogRange", "1h");
   await panel.click("#tuyaSettings [type=submit]");
   assert.equal(await panel.inputValue("#tuyaDataCenter"), "WE");
+  assert.equal(await panel.inputValue("#tuyaLogDataCenter"), "SG");
   await panel.selectOption("#tuyaDataCenter", "EU");
   await panel.click("#tuya-log");
   assert.ok(await panel.isHidden("#tuyaDeviceView"));
-  assert.equal(await panel.inputValue("#tuyaLogDataCenter"), "SG");
+  assert.equal(await panel.inputValue("#tuyaLogDataCenter"), "EU");
+  assert.equal(await panel.evaluate(() => JSON.parse(localStorage.settings).tuya.logCenter), "EU");
   assert.equal(await panel.getAttribute('#tuyaTimeRanges [data-range="1h"]', "aria-pressed"), "true");
   await panel.selectOption("#tuyaLogDataCenter", "US");
   await panel.click('#tuyaTimeRanges button[data-range="7d"]');
@@ -533,6 +535,7 @@ with zipfile.ZipFile(sys.stdout.buffer, "w", zipfile.ZIP_DEFLATED) as z:
   await panel.click("#tuya-device");
   for (const [center, label, id, host] of [["US", "美西", 4, "us.platform.tuya.com"], ["CN", "中国", 5, "platform.tuya.com"]]) {
     await panel.selectOption("#tuyaDataCenter", center);
+    assert.equal(await panel.inputValue("#tuyaLogDataCenter"), center);
     assert.ok(await panel.isHidden("#tuyaBinding"));
     assert.ok(await panel.isHidden("#fenceMap"));
     assert.equal(await panel.locator("#fenceMap path").count(), 0);
@@ -579,6 +582,8 @@ with zipfile.ZipFile(sys.stdout.buffer, "w", zipfile.ZIP_DEFLATED) as z:
   assert.ok(await panel.isHidden("#tuyaBinding"));
   assert.equal(await panel.inputValue("#tuyaDeviceId"), "  dev-A12  ");
   await panel.click("#tuya-log");
+  await panel.selectOption("#tuyaLogDataCenter", "US");
+  assert.equal(await panel.inputValue("#tuyaDataCenter"), "EU");
   const downloadPromise = panel.waitForEvent("download", { timeout: 15000 });
   await panel.click("#tuyaLogDownload");
   const csv = await downloadPromise;

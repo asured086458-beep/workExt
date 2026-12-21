@@ -945,8 +945,14 @@ function initTuyaPanel() {
     const input = $(device ? "tuyaUuid" : "tuyaDeviceId");
     const button = $(device ? "tuyaDeviceSearch" : "tuyaLogSearch");
     $(device ? "tuyaDataCenter" : "tuyaLogDataCenter").onchange = event => {
-      saveTuyaPrefs({ [page + "Center"]: event.target.value }).catch(() => {});
-      if (device) renderTuyaBinding(null);
+      const center = event.target.value;
+      // Logs follow the device lookup, but choosing a log center never changes the lookup.
+      saveTuyaPrefs(device ? { deviceCenter: center, logCenter: center } : { logCenter: center }).catch(() => {});
+      if (device) {
+        $("tuyaLogDataCenter").value = center;
+        renderTuyaBinding(null);
+        message("tuyaLogStatus");
+      }
       message(status);
     };
     button.onclick = () => runTuyaAction(page);
