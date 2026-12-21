@@ -87,6 +87,8 @@ section > :first-child { margin-top: 0 }
 p, small, details { color: var(--muted); margin-top: 8px; font-size: 13px; white-space: pre-wrap }
 small { display: block; font-size: 12px }
 #settings > p, #settings > .row { margin: 10px 0 16px }
+#tuyaConfigNotice + section { margin-top: 16px }
+#tuyaSettings .row { margin-top: 12px; flex-wrap: wrap }
 #clear { color: #a44322; margin-left: auto }
 .project strong { flex: 1; min-width: 0; font-size: 13px; color: var(--accent) }
 .project button { flex-shrink: 0; padding: 6px 8px }
@@ -97,6 +99,16 @@ label { display: block; margin-top: 12px; font-size: 13px; font-weight: 550 }
 .required { margin-left: 3px; color: #b33d27 }
 input, select, textarea { display: block; margin-top: 5px; width: 100%; min-width: 0; padding: 8px; font-size: 14px; font-weight: 400 }
 textarea { resize: vertical }
+#tuyaSnField { position: relative }
+#tuyaSnField::after { content: "▾"; position: absolute; right: 12px; bottom: 9px; pointer-events: none }
+#tuyaSn { padding-right: 30px }
+#tuyaSnOptions {
+  position: absolute; inset: calc(100% + 4px) 0 auto; z-index: 1001;
+  max-height: min(240px, 40vh); overflow: auto; overscroll-behavior: contain;
+  background: white; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px #1232;
+}
+#tuyaSnOptions [role=option] { padding: 8px; cursor: pointer; font-size: 14px }
+#tuyaSnOptions [role=option]:hover, #tuyaSnOptions [aria-selected=true] { background: #e5f2ef; color: var(--accent) }
 input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0 }
 :focus-visible { outline: 2px solid #289c89; outline-offset: 2px }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { jiraPage } from "../extension/jira.js";
@@ -28,7 +29,7 @@ try {
     if (url.origin === "https://panel.example") {
       const file = url.pathname.slice(1);
       if (!["panel.html", "panel.css", "panel.js", "ai.js", "jira.js", "tuya.js", "log-export.js", "project.js", "analysis-cache.js", "review.js", "choices.js",
-        "baidu-map.js", "fence.js", "fence-map.js", "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css"].includes(file)) return route.abort();
+        "tuya-sn.js", "sn-import.js", "baidu-map.js", "fence.js", "fence-map.js", "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css"].includes(file)) return route.abort();
       return route.fulfill({
         body: await readFile(new URL("../extension/" + file, import.meta.url)),
         contentType: file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html"
@@ -385,6 +386,41 @@ try {
   await panel.click("#settings-jira");
   assert.ok(await panel.isVisible("#jira"));
   await panel.click("#settings-tuya");
+  const upload = async file => {
+    const chooser = panel.waitForEvent("filechooser");
+    await panel.click("#updateSnTable");
+    await (await chooser).setFiles(file);
+  };
+  if (process.env.SN_XLSX) {
+    panel.once("dialog", dialog => dialog.accept());
+    await upload(process.env.SN_XLSX);
+    await panel.getByText("本地表 · 170 条").waitFor();
+    const { uuidBySn } = await import("../extension/tuya-sn.js");
+    assert.deepEqual(await panel.evaluate(() => JSON.parse(localStorage.settings).snTable), [...uuidBySn]);
+  }
+  const fixture = execFileSync("python3", ["-c", `
+import sys, zipfile
+with zipfile.ZipFile(sys.stdout.buffer, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("xl/workbook.xml", '<workbook xmlns:r="urn:r"><sheets><sheet r:id="r1"/></sheets></workbook>')
+    z.writestr("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="r1" Target="/xl/worksheets/sheet2.xml"/></Relationships>')
+    z.writestr("xl/worksheets/sheet2.xml", """<worksheet><sheetData>
+      <row r="1"><c r="A1" t="inlineStr"><is><t>uuid</t></is></c><c r="B1" t="inlineStr"><is><t>SN</t></is></c></row>
+      <row r="2"><c r="A2" t="inlineStr"><is><t>uuid-new</t></is></c><c r="B2" t="inlineStr"><is><t>SN-new</t></is></c></row>
+    </sheetData></worksheet>""")
+`]);
+  panel.once("dialog", dialog => dialog.accept());
+  await upload({ name: "test.xlsx", mimeType: "application/octet-stream", buffer: fixture });
+  await panel.getByText("本地表 · 1 条", { exact: true }).waitFor();
+  await upload({ name: "bad.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("invalid") });
+  await panel.getByText(/更新失败，已保留原表/).waitFor();
+  await panel.reload();
+  await panel.fill("#tuyaSn", "sn-new");
+  assert.equal(await panel.inputValue("#tuyaUuid"), "uuid-new");
+  await panel.click("#setup");
+  panel.once("dialog", dialog => dialog.accept());
+  await panel.click("#resetSnTable");
+  await panel.getByText("内置表 · 170 条").waitFor();
+  assert.equal(await panel.inputValue("#tuyaUuid"), "");
   await panel.selectOption("#prefDeviceCenter", "WE");
   await panel.selectOption("#prefLogCenter", "SG");
   await panel.selectOption("#prefLogRange", "1h");
@@ -407,7 +443,29 @@ try {
   await panel.fill("#tuyaDeviceId", "old-input");
   await panel.click("#tuya-device");
   assert.equal(await panel.inputValue("#tuyaDataCenter"), "EU");
+  const snOptions = panel.locator("#tuyaSnOptions [role=option]");
+  await panel.click("#tuyaSn");
+  assert.equal(await snOptions.count(), 170);
+  await snOptions.first().click();
+  assert.equal(await panel.inputValue("#tuyaUuid"), "uuid82444486ebeab4a1");
+  assert.ok(await panel.isHidden("#tuyaSnOptions"));
+  await panel.click("#tuyaSn");
+  assert.equal(await snOptions.count(), 170);
+  assert.equal(await panel.inputValue("#tuyaSn"), "GK01046B9NA0001P01");
+  await snOptions.nth(1).click();
+  assert.equal(await panel.inputValue("#tuyaUuid"), "uuid28b472ced6c95c48");
+  await panel.fill("#tuyaSn", "0170");
+  assert.equal(await snOptions.count(), 1);
+  await panel.press("#tuyaSn", "ArrowDown");
+  await panel.press("#tuyaSn", "Enter");
+  assert.equal(await panel.inputValue("#tuyaSn"), "GK01046B9NA0170P01");
+  await panel.fill("#tuyaSn", " gk01046b9na0170p01 ");
+  assert.equal(await panel.inputValue("#tuyaUuid"), "uuida040cf2d50d8f78d");
+  await panel.fill("#tuyaSn", "GK01046B9NA0171P01");
+  assert.equal(await panel.inputValue("#tuyaUuid"), "");
+  assert.match(await panel.textContent("#tuyaDeviceStatus"), /未匹配/);
   await panel.fill("#tuyaUuid", "uuideaf862b16bc7bd8d");
+  assert.equal(await panel.inputValue("#tuyaSn"), "");
   await panel.click("#tuyaDeviceSearch");
   await panel.getByText(/已打开「中欧数据中心」，已按生产UUID「uuideaf862b16bc7bd8d」搜索/).waitFor({ timeout: 15000 });
   assert.deepEqual(await tuyaTabs.get(2).evaluate(() => window.deviceSearchLog), [
@@ -462,6 +520,7 @@ try {
     }
   }
   await panel.selectOption("#tuyaSearchType", "deviceId");
+  assert.ok(await panel.isHidden("#tuyaSn"));
   assert.equal(await panel.inputValue("#tuyaUuid"), "");
   assert.ok(await panel.isHidden("#tuyaBinding"));
   assert.equal(await panel.inputValue("#tuyaDeviceId"), "");

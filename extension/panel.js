@@ -7,6 +7,8 @@ import { children, isReview, labels, reviewSelects, reviewLabels, reviewText } f
 import { choiceKey } from "./choices.js";
 import { collectLogCsv, logFilename } from "./log-export.js";
 import { initFenceView } from "./fence-map.js";
+import { uuidBySn as defaultSnTable } from "./tuya-sn.js";
+import { readSnTable } from "./sn-import.js";
 import {
   TUYA_ORIGINS, TUYA_HOSTS, DATA_CENTERS, LOG_TIME_RANGES,
   tuyaDataCenter, tuyaUrl, isTuyaUrl,
@@ -18,7 +20,8 @@ const isRegression = action => /^regression\s*test$/i.test(action?.name?.trim())
 const releaseFields = ["fixVersions", "hardwareVersion", "releaseTest"];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const defaults = { jira: $("jira").value, endpoint: "", key: "", model: "" };
-const storedState = await chrome.storage.local.get(["connection", "activeTab", "tuya"]);
+const storedState = await chrome.storage.local.get(["connection", "activeTab", "tuya", "snTable"]);
+let uuidBySn = defaultSnTable;
 let settings = storedState.connection;
 let activeTabName = normalizeActiveTab(storedState.activeTab);
 let tuyaPrefs = normalizeTuyaPrefs(storedState.tuya);
@@ -756,11 +759,123 @@ function renderTuyaBinding(binding) {
   }
 }
 
+function initSnPicker(input, onChange) {
+  const list = $("tuyaSnOptions");
+  let active;
+  function highlight(option) {
+    active?.setAttribute("aria-selected", "false");
+    active = option;
+    if (active) {
+      active.setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", active.id);
+      active.scrollIntoView({ block: "nearest" });
+    } else input.removeAttribute("aria-activedescendant");
+  }
+  function close() {
+    highlight(null);
+    list.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+  }
+  function choose(sn) {
+    input.value = sn;
+    onChange(sn);
+    close();
+  }
+  function show(filter = "") {
+    const matches = [...uuidBySn.keys()].filter(sn => sn.includes(filter));
+    if (!matches.length) return close();
+    list.replaceChildren(...matches.map((sn, index) => {
+      const option = document.createElement("div");
+      option.id = "snOption" + index;
+      option.setAttribute("role", "option");
+      option.textContent = sn;
+      option.onclick = () => choose(sn);
+      return option;
+    }));
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+    list.scrollTop = 0;
+    highlight(list.children[matches.indexOf(input.value.trim().toUpperCase())]);
+  }
+  // Keep focus on the editable input while selecting from the list.
+  list.onmousedown = event => event.preventDefault();
+  input.onblur = close;
+  input.onclick = () => show();
+  input.oninput = () => {
+    const sn = input.value.trim().toUpperCase();
+    onChange(sn);
+    show(sn);
+  };
+  input.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (list.hidden) show();
+      const down = event.key === "ArrowDown";
+      highlight(down ? active?.nextElementSibling || list.firstElementChild
+                     : active?.previousElementSibling || list.lastElementChild);
+    } else if (event.key === "Enter" && active) {
+      event.preventDefault();
+      choose(active.textContent);
+    } else if (event.key === "Escape") close();
+  };
+}
+
+function initSnSettings(refreshSelection) {
+  const fileInput = $("snTableFile");
+  function applyTable(rows) {
+    uuidBySn = rows ? new Map(rows) : defaultSnTable;
+    $("snTableInfo").textContent = (rows ? "本地表" : "内置表") + " · " + uuidBySn.size + " 条";
+    $("resetSnTable").hidden = !rows;
+    refreshSelection();
+  }
+  applyTable(storedState.snTable);
+  chrome.storage.local.onChanged.addListener(changes => {
+    if (changes.snTable) applyTable(changes.snTable.newValue);
+  });
+  async function update(file) {
+    setSettingsBusy(true);
+    message("snTableNotice");
+    try {
+      const rows = file ? await readSnTable(file) : null;
+      const action = rows ? "导入 " + rows.length + " 条对应关系" : "恢复内置表";
+      if (!confirm(action + "，替换当前的 " + uuidBySn.size + " 条记录？")) return;
+      if (rows) await chrome.storage.local.set({ snTable: rows });
+      else await chrome.storage.local.remove(["snTable"]);
+      applyTable(rows);
+      message("snTableNotice", "对应表已更新。");
+    } catch (error) {
+      message("snTableNotice", "更新失败，已保留原表。" + explain(error), true);
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+  $("updateSnTable").onclick = () => fileInput.click();
+  fileInput.onchange = () => {
+    const file = fileInput.files[0];
+    fileInput.value = "";
+    if (file) update(file);
+  };
+  $("resetSnTable").onclick = () => update(null);
+}
+
 function initTuyaPanel() {
   const queryInput = $("tuyaUuid");
+  const snInput = $("tuyaSn");
+  function fillUuid(sn) {
+    queryInput.value = uuidBySn.get(sn) || "";
+    renderTuyaBinding(null);
+    message("tuyaDeviceStatus", sn && !queryInput.value ? "未匹配到 SN 码，请核对或直接输入生产 UUID。" : "");
+  }
+  initSnPicker(snInput, fillUuid);
+  initSnSettings(() => {
+    if (snInput.value) fillUuid(snInput.value.trim().toUpperCase());
+  });
   const uuidPlaceholder = queryInput.placeholder;
   $("tuyaSearchType").onchange = event => {
     const byId = event.target.value === "deviceId";
+    $("tuyaSnField").hidden = byId;
+    snInput.value = "";
     queryInput.value = "";
     queryInput.placeholder = byId ? "输入设备 ID" : uuidPlaceholder;
     queryInput.setAttribute("aria-label", byId ? "设备 ID" : "生产UUID");
@@ -819,8 +934,10 @@ function initTuyaPanel() {
     };
     button.onclick = () => runTuyaAction(page);
     input.oninput = () => {
-      if (device) renderTuyaBinding(null);
-      else $("tuyaLogSource").hidden = true;
+      if (device) {
+        snInput.value = "";
+        renderTuyaBinding(null);
+      } else $("tuyaLogSource").hidden = true;
       message(status);
     };
     input.onkeydown = event => {

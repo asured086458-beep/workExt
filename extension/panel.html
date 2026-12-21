@@ -78,6 +78,17 @@
         </section>
         <button type="submit" class="primary">保存偏好</button>
         <p id="tuyaConfigNotice" role="status"></p>
+        <section>
+          <h3>SN 与 UUID 对应表</h3>
+          <small id="snTableInfo"></small>
+          <small>选择 .xlsx 文件，第一张工作表需包含 SN 和 UUID 列。确认后整表替换，仅保存在本机，立即生效。</small>
+          <input id="snTableFile" type="file" accept=".xlsx" hidden>
+          <div class="row">
+            <button type="button" id="updateSnTable">更新对应表</button>
+            <button type="button" id="resetSnTable" hidden>恢复内置表</button>
+          </div>
+          <p id="snTableNotice" role="status"></p>
+        </section>
       </form>
     </div>
 
@@ -186,6 +197,12 @@
           <option value="uuid">生产UUID</option>
           <option value="deviceId">设备 ID</option>
         </select></label>
+        <div id="tuyaSnField">
+          <label for="tuyaSn">SN 码（可选）</label>
+          <input id="tuyaSn" role="combobox" aria-controls="tuyaSnOptions" aria-expanded="false" aria-autocomplete="list"
+            placeholder="选择或输入 SN 码，自动填入 UUID" autocomplete="off" spellcheck="false">
+          <div id="tuyaSnOptions" role="listbox" aria-label="SN 码" hidden></div>
+        </div>
         <input id="tuyaUuid" aria-label="生产UUID" placeholder="输入设备生产UUID，例如 uuideaf862b16bc7bd8d" autocomplete="off" spellcheck="false">
         <button type="button" id="tuyaDeviceSearch" class="primary tuya-action">打开并搜索设备</button>
         <p id="tuyaDeviceStatus" role="status"></p>
