@@ -21,10 +21,11 @@
     :host(:hover) .shortcuts:not(.dragging), .shortcuts:focus-within, .ball:focus-visible ~ .shortcuts {
       visibility:visible; opacity:1; transition-delay:0s }
     .shortcuts button { position:relative; width:42px; height:42px; background:white; border-radius:50%;
-      box-shadow:0 2px 10px #142e4926,0 0 0 1px #19304b0d; font:700 11px system-ui; color:#2366e8 }
-    .shortcuts button:hover, .shortcuts button:focus-visible { background:#eaf3ff; color:#0955da }
+      box-shadow:0 2px 10px #07383030,0 0 0 1px #07383014; font:700 11px system-ui; color:#0f6158;
+      transition:background-color .12s,color .12s }
+    .shortcuts button:hover, .shortcuts button:focus-visible { background:#0f6158; color:white }
     .shortcuts button::after { content:attr(aria-label); position:absolute; right:calc(100% + 9px);
-      padding:5px 9px; background:#243148; color:white; font:12px/1.5 system-ui; border-radius:6px;
+      padding:5px 9px; background:#16302b; color:white; font:12px/1.5 system-ui; border-radius:6px;
       white-space:nowrap; display:none; pointer-events:none }
     .shortcuts.left button::after { left:calc(100% + 9px); right:auto }
     .shortcuts button:is(:hover,:focus-visible)::after { display:block }

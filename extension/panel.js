@@ -83,7 +83,7 @@ function showSettings(open, moduleName = activeTabName) {
   $("mainTabs").hidden = open;
   $("setup").setAttribute("aria-expanded", String(open));
   $("setupLabel").textContent = open ? "返回" : "设置";
-  $("mode").hidden = $("refresh").hidden = open || activeTabName !== "jira" || !settings;
+  $("refresh").hidden = open || activeTabName !== "jira" || !settings;
   $("title").textContent = open ? "设置" : activeTabName === "jira" ? "Jira 择流" : "Tuya 工具";
   if (!open) {
     selectPanel($("tab-" + activeTabName));
@@ -351,7 +351,10 @@ function stopAnalysis() {
 }
 
 function setAnalysisBusy(busy) {
-  $("prepare").disabled = $("analyze").disabled = busy || applying;
+  for (const id of ["prepare", "analyze"]) {
+    $(id).disabled = busy || applying;
+    if (!busy) $(id).setAttribute("aria-busy", "false");
+  }
   for (const field of $("draft").querySelectorAll("input, select, textarea, button")) field.disabled = busy || applying;
 }
 
@@ -418,6 +421,7 @@ async function manualAnalysis(send) {
   controller = new AbortController();
   const { signal } = controller;
   setAnalysisBusy(true);
+  $(send ? "analyze" : "prepare").setAttribute("aria-busy", "true");
   message("aiStatus", send ? "正在准备分析…" : "正在准备预览…");
   try {
     await onIssue("probe");
@@ -625,6 +629,7 @@ function updateDraft() {
 
 function setApplying(busy) {
   applying = $("action").disabled = busy;
+  $("apply").setAttribute("aria-busy", String(busy));
   setAnalysisBusy(false);
 }
 
@@ -890,7 +895,7 @@ function initTuyaPanel() {
     snInput.value = "";
     queryInput.value = "";
     queryInput.placeholder = byId ? "输入设备 ID" : uuidPlaceholder;
-    queryInput.setAttribute("aria-label", byId ? "设备 ID" : "生产UUID");
+    $("tuyaQueryLabel").textContent = byId ? "设备 ID" : "生产UUID";
     renderTuyaBinding(null);
     message("tuyaDeviceStatus");
     queryInput.focus();
@@ -970,6 +975,7 @@ function setTuyaBusy(buttonId = "", busyText = "") {
   $("tuyaLogDownload").hidden = downloading;
   $("tuyaLogCancel").hidden = !downloading;
   $("tuyaLogCancel").disabled = false;
+  for (const id of ["tuyaDeviceSearch", "tuyaLogSearch"]) $(id).setAttribute("aria-busy", String(busy && buttonId === id));
   $("tuyaDeviceSearch").textContent = buttonId === "tuyaDeviceSearch" && busy ? busyText : "打开并搜索设备";
   $("tuyaLogSearch").textContent = buttonId === "tuyaLogSearch" && busy ? busyText : "打开并查看 Log";
 }

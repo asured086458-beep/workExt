@@ -14,25 +14,25 @@
   <header>
     <img class="brand" src="icons/briefcase.svg" alt="" width="30" height="30">
     <h1 id="title">Jira 择流</h1>
-    <span id="mode">手动分析</span>
+    <nav id="mainTabs" class="tabs" role="tablist" aria-label="主功能切换">
+      <button id="tab-jira" type="button" role="tab" aria-selected="true" aria-controls="jiraView">JIRA</button>
+      <button id="tab-tuya" type="button" role="tab" aria-selected="false" aria-controls="tuyaView">TUYA</button>
+    </nav>
     <button id="refresh" class="icon" title="重新读取当前问题" aria-label="重新读取当前问题">
       <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>
     </button>
     <button id="setup" class="icon" type="button" aria-controls="settingsView" aria-expanded="false">
-      <svg viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h9m4 0h3"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg>
+      <svg class="gear" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h9m4 0h3"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg>
+      <svg class="back" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>
       <span id="setupLabel">设置</span>
     </button>
     <button id="collapseBall" class="icon" type="button" title="收起到悬浮球" aria-label="收起到悬浮球" hidden>
       <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
     </button>
   </header>
-  <nav id="mainTabs" class="tabs" role="tablist" aria-label="主功能切换">
-    <button id="tab-jira" type="button" role="tab" aria-selected="true" aria-controls="jiraView" class="tab">JIRA</button>
-    <button id="tab-tuya" type="button" role="tab" aria-selected="false" aria-controls="tuyaView" class="tab">TUYA</button>
-  </nav>
   <main>
     <div id="settingsView" hidden>
-      <label class="toggle" id="ballSetting"><input id="ballEnabled" type="checkbox">在网页上显示工作助手悬浮球</label>
+      <label class="toggle" id="ballSetting">在网页上显示工作助手悬浮球<input id="ballEnabled" type="checkbox"></label>
       <nav class="segments" role="tablist" aria-label="模块设置">
         <button id="settings-jira" type="button" role="tab" aria-controls="settings">JIRA 连接</button>
         <button id="settings-tuya" type="button" role="tab" aria-controls="tuyaSettings">TUYA 偏好</button>
@@ -61,10 +61,7 @@
           </div>
           <p id="projectNotice" role="status"></p>
         </section>
-        <section>
-          <h3>手动 AI 分析</h3>
-          <p>选定任一流程后，点击「AI 分析」才会发送工单信息及匹配的源码，并补全当前草稿。切换问题和流程不会发起分析。</p>
-        </section>
+        <small class="note">选定任一流程后，点击「AI 分析」才会发送工单信息及匹配的源码，并补全当前草稿。切换问题和流程不会发起分析。</small>
         <button class="primary" type="submit">保存并授权</button>
         <div class="row">
           <button type="button" id="test">测试 AI 连接</button>
@@ -102,15 +99,16 @@
         <h2>连接 Jira</h2>
         <p>配置 Jira 站点和 AI 服务后，即可读取当前问题并填写流程。</p>
         <button id="connectJira" type="button" class="primary">配置 Jira 连接</button>
+        <small>TUYA 功能无需配置，可直接切换使用。</small>
       </section>
       <div id="home" hidden>
         <div id="empty">
           <svg viewBox="0 0 76 76" aria-hidden="true">
-            <circle cx="38" cy="38" r="37" fill="#e0f1e9"/>
-            <g stroke="#14685c" stroke-width="2.5" fill="white" stroke-linejoin="round" stroke-linecap="round">
+            <circle class="disc" cx="38" cy="38" r="37"/>
+            <g class="sheet" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
               <rect x="21" y="17" width="34" height="42" rx="6"/>
               <path d="M30 28h16M30 36h10M30 44h6"/>
-              <circle cx="51" cy="49" r="10" fill="#b8f6d2"/><path d="m58 56 6 6"/>
+              <circle class="lens" cx="51" cy="49" r="10"/><path d="m58 56 6 6"/>
             </g>
           </svg>
           <h2>等待 Jira 问题</h2>
@@ -118,19 +116,19 @@
         </div>
         <div id="active" hidden>
           <section>
-            <div class="row meta"><strong id="issueKey"></strong><span id="status"></span></div>
+            <div class="row meta"><strong id="issueKey"></strong><span id="status" class="badge"></span></div>
             <h2 id="summary"></h2>
           </section>
           <p id="notice" role="status"></p>
           <div id="result" hidden>
             <section>
-              <h3>填写 Jira 流程</h3>
+              <div class="row heading"><h3>填写 Jira 流程</h3><span id="mode" class="badge">手动分析</span></div>
               <label>目标流程<select id="action"></select></label>
               <div id="aiTools" hidden>
                 <small id="aiHint"></small>
                 <div class="row">
                   <button id="prepare" type="button">预览发送内容</button>
-                  <button id="analyze" type="button" class="primary">AI 分析</button>
+                  <button id="analyze" type="button" class="tonal">AI 分析</button>
                 </div>
                 <p id="aiStatus" role="status"></p>
                 <div id="sources" hidden>
@@ -140,7 +138,7 @@
                   <div id="snippets"></div>
                 </div>
                 <details hidden><summary>查看发送给 AI 的内容</summary><pre id="preview"></pre></details>
-                <div class="recommend" id="insight" hidden>
+                <div id="insight" hidden>
                   <strong id="suggestion"></strong>
                   <span id="destination"></span>
                   <p id="reason"></p>
@@ -181,7 +179,9 @@
                   <small>波及范围默认填「无」，请按实际影响核对，并补全合入和自验记录。</small>
                 </div>
                 <label>备注<textarea id="comment" rows="5" placeholder="留空则跳过"></textarea></label>
-                <button type="button" id="apply" class="primary">按草稿选择流程并填写 Jira</button>
+                <div class="action-bar">
+                  <button type="button" id="apply" class="primary">按草稿选择流程并填写 Jira</button>
+                </div>
                 <p id="feedback" role="status"></p>
                 <small>请在 Jira 弹窗中核对并提交。确认流转成功后，本机会按项目和流程记住最终选项。处理人、日期和正文不会跨工单复用。</small>
               </div>
@@ -192,31 +192,36 @@
     </div>
 
     <div id="tuyaView" role="tabpanel" aria-labelledby="tab-tuya" hidden>
-      <nav class="segments" role="tablist" aria-label="TUYA 查询">
+      <nav class="subnav" role="tablist" aria-label="TUYA 查询">
         <button id="tuya-device" type="button" role="tab" aria-controls="tuyaDeviceView">设备查找</button>
         <button id="tuya-log" type="button" role="tab" aria-controls="tuyaLogView">Log 查看</button>
       </nav>
-      <section id="tuyaDeviceView" role="tabpanel" aria-labelledby="tuya-device">
-        <label>数据中心<select id="tuyaDataCenter"></select></label>
-        <label>查找方式<select id="tuyaSearchType">
-          <option value="uuid">生产UUID</option>
-          <option value="deviceId">设备 ID</option>
-        </select></label>
-        <div id="tuyaSnField">
-          <label for="tuyaSn">SN 码（可选）</label>
-          <input id="tuyaSn" role="combobox" aria-controls="tuyaSnOptions" aria-expanded="false" aria-autocomplete="list"
-            placeholder="选择或输入 SN 码，自动填入 UUID" autocomplete="off" spellcheck="false">
-          <div id="tuyaSnOptions" role="listbox" aria-label="SN 码" hidden></div>
-        </div>
-        <input id="tuyaUuid" aria-label="生产UUID" placeholder="输入设备生产UUID，例如 uuideaf862b16bc7bd8d" autocomplete="off" spellcheck="false">
-        <button type="button" id="tuyaDeviceSearch" class="primary tuya-action">打开并搜索设备</button>
-        <p id="tuyaDeviceStatus" role="status"></p>
-        <dl id="tuyaBinding" aria-label="已绑定设备" hidden>
-          <dt>设备 ID</dt><dd id="tuyaBoundId"></dd>
-          <dt>绑定用户</dt><dd id="tuyaBoundUser"></dd>
-          <dt>绑定 APP</dt><dd id="tuyaBoundApp"></dd>
-        </dl>
-        <div id="fenceView">
+      <div id="tuyaDeviceView" role="tabpanel" aria-labelledby="tuya-device">
+        <section>
+          <div class="grid">
+            <label>数据中心<select id="tuyaDataCenter"></select></label>
+            <label>查找方式<select id="tuyaSearchType">
+              <option value="uuid">生产UUID</option>
+              <option value="deviceId">设备 ID</option>
+            </select></label>
+          </div>
+          <div id="tuyaSnField">
+            <label for="tuyaSn">SN 码（可选）</label>
+            <input id="tuyaSn" role="combobox" aria-controls="tuyaSnOptions" aria-expanded="false" aria-autocomplete="list"
+              placeholder="选择或输入 SN 码，自动填入 UUID" autocomplete="off" spellcheck="false">
+            <div id="tuyaSnOptions" role="listbox" aria-label="SN 码" hidden></div>
+          </div>
+          <label id="tuyaQueryLabel" for="tuyaUuid">生产UUID</label>
+          <input id="tuyaUuid" placeholder="例如 uuideaf862b16bc7bd8d" autocomplete="off" spellcheck="false">
+          <button type="button" id="tuyaDeviceSearch" class="primary tuya-action">打开并搜索设备</button>
+          <p id="tuyaDeviceStatus" role="status"></p>
+          <dl id="tuyaBinding" aria-label="已绑定设备" hidden>
+            <dt>设备 ID</dt><dd id="tuyaBoundId"></dd>
+            <dt>绑定用户</dt><dd id="tuyaBoundUser"></dd>
+            <dt>绑定 APP</dt><dd id="tuyaBoundApp"></dd>
+          </dl>
+        </section>
+        <section id="fenceView">
           <h3>电子围栏</h3>
           <div class="segments" role="group" aria-label="围栏来源">
             <button type="button" id="fenceDevice" aria-pressed="true">设备围栏</button>
@@ -231,14 +236,16 @@
             <button type="button" class="primary" id="fenceParse">解析并显示地图</button>
             <details id="fenceDecoded" hidden><summary>查看解码后的 JSON</summary><pre id="fenceJson"></pre></details>
           </div>
-          <div class="row"><button type="button" id="fenceFit" hidden>显示全部</button></div>
           <p id="fenceNotice" aria-live="polite"></p>
-          <div id="fenceMap" aria-label="围栏地图" hidden></div>
+          <div class="map-box">
+            <button type="button" id="fenceFit" hidden>显示全部</button>
+            <div id="fenceMap" aria-label="围栏地图" hidden></div>
+          </div>
           <div id="fenceList"></div>
-          <button id="fenceBaidu" type="button" hidden>在百度地图中绘制</button>
+          <button id="fenceBaidu" type="button" class="outline" hidden>在百度地图中绘制</button>
           <small id="fenceHint" hidden></small>
-        </div>
-      </section>
+        </section>
+      </div>
       <section id="tuyaLogView" role="tabpanel" aria-labelledby="tuya-log" hidden>
         <label>数据中心<select id="tuyaLogDataCenter"></select></label>
         <label>设备 ID（下载时必填）<input id="tuyaDeviceId" placeholder="输入设备 ID，留空仅按时间查询" autocomplete="off" spellcheck="false"></label>
@@ -246,11 +253,11 @@
         <div class="field-label">快捷时间段</div>
         <div id="tuyaTimeRanges" class="time-presets" role="group" aria-label="快捷时间段"></div>
         <button type="button" id="tuyaLogSearch" class="primary tuya-action">打开并查看 Log</button>
-        <button type="button" id="tuyaLogDownload" class="log-export">
+        <button type="button" id="tuyaLogDownload" class="outline">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
           合并下载日志（CSV）
         </button>
-        <button type="button" id="tuyaLogCancel" class="log-export" hidden>取消下载</button>
+        <button type="button" id="tuyaLogCancel" class="outline" hidden>取消下载</button>
         <small>按所选时间段自动翻页，合并为一个文件。下载期间请保持侧栏和日志页打开。</small>
         <p id="tuyaLogStatus" role="status"></p>
       </section>

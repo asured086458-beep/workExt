@@ -459,7 +459,7 @@ with zipfile.ZipFile(sys.stdout.buffer, "w", zipfile.ZIP_DEFLATED) as z:
     await panel.click("#" + tab);
     const pinned = await panel.evaluate(() => {
       const main = document.querySelector("main");
-      const buttons = [...document.querySelectorAll("#tuyaView > .segments button")];
+      const buttons = [...document.querySelectorAll("#tuyaView > .subnav button")];
       const top = buttons[0].getBoundingClientRect().top;
       main.scrollTop = main.scrollHeight;
       return main.scrollTop > 0 && buttons.every(button => {
