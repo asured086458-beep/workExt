@@ -32,7 +32,7 @@
   </header>
   <main>
     <div id="settingsView" hidden>
-      <label class="toggle" id="ballSetting">在网页上显示工作助手悬浮球<input id="ballEnabled" type="checkbox"></label>
+      <label class="toggle" id="ballSetting">在 Jira 和涂鸦网页上显示悬浮球<input id="ballEnabled" type="checkbox"></label>
       <nav class="segments" role="tablist" aria-label="模块设置">
         <button id="settings-jira" type="button" role="tab" aria-controls="settings">JIRA 连接</button>
         <button id="settings-tuya" type="button" role="tab" aria-controls="tuyaSettings">TUYA 偏好</button>
@@ -113,6 +113,10 @@
           </svg>
           <h2>等待 Jira 问题</h2>
           <p id="waiting">请在已配置的 Jira 站点打开问题详情。</p>
+          <button id="openJira" type="button" class="primary">
+            打开 Jira 网页
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+          </button>
         </div>
         <div id="active" hidden>
           <section>

@@ -207,6 +207,7 @@ $("clear").onclick = async () => {
   showSettings(true, "jira");
 };
 $("refresh").onclick = () => { reset(); poll(); };
+$("openJira").onclick = () => chrome.tabs.create({ url: settings.jira, active: true, windowId: sourceWindow || undefined });
 
 async function activeTab() {
   const scope = sourceWindow ? { windowId: sourceWindow } : { currentWindow: true };

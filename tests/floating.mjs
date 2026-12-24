@@ -15,8 +15,21 @@ try {
     contentType: "text/html", body: "<!doctype html><body>Test page</body>"
   }));
   const page = context.pages()[0];
-  await page.goto("https://demo.example/");
   const host = page.locator("html > div").last();
+  async function assertNoBall() {
+    await page.waitForTimeout(600);
+    assert.equal(await host.count(), 0);
+  }
+  await page.goto("https://jira.example/browse/TEST-1");
+  await assertNoBall();
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  await worker.evaluate(() => chrome.storage.local.set({ connection: {
+    jira: "https://jira.example", endpoint: "https://ai.example/v1/chat/completions", model: "test", key: "test"
+  } }));
+  await host.waitFor();
+  await page.goto("https://demo.example/");
+  await assertNoBall();
+  await page.goto("https://jira.example/browse/TEST-1");
   await host.waitFor();
   if (process.env.BALL_PREVIEW) await host.screenshot({ path: process.env.BALL_PREVIEW });
   assert.equal((await host.boundingBox()).x, 10);
@@ -89,6 +102,8 @@ try {
     await preview("tuya");
   }
   await page.goto("https://demo.example/");
+  await assertNoBall();
+  await page.goto("https://jira.example/");
   await panel.click("#setup");
   await panel.click("#collapseBall");
   await panel.waitForFunction(async () => (await chrome.windows.getCurrent()).state === "minimized");
@@ -101,7 +116,7 @@ try {
   });
   assert.equal(context.pages().length, 2);
   assert.equal(await panel.inputValue("#tuyaSn"), "GK01046B9NA0001P01");
-  await panel.click("#setup");
+  await panel.click("#tab-tuya");
   await panel.selectOption("#tuyaDataCenter", "CN");
   // Keep browser-initiated navigations local even when they bypass Playwright routing.
   await panel.evaluate(() => {
@@ -113,14 +128,19 @@ try {
       return tab;
     };
   });
+  const openedInSource = async url => {
+    await panel.waitForFunction(async url => {
+      const windowId = Number(new URLSearchParams(location.search).get("sourceWindow"));
+      const [tab] = await chrome.tabs.query({ windowId, active: true });
+      return window.requestedUrl === url && tab.id === window.createdTab;
+    }, url);
+  };
   await panel.click("#tuyaDeviceSearch");
-  await panel.waitForFunction(async () => {
-    const windowId = Number(new URLSearchParams(location.search).get("sourceWindow"));
-    const [tab] = await chrome.tabs.query({ windowId, active: true });
-    return tab.id === window.createdTab;
-  });
-  assert.equal(await panel.evaluate(() => window.requestedUrl), "https://platform.tuya.com/device/device");
-  console.log("PASS: drag, docking, popup, SN, visibility, persistence, restore and source window");
+  await openedInSource("https://platform.tuya.com/device/device");
+  await panel.click("#tab-jira");
+  await panel.click("#openJira");
+  await openedInSource("https://jira.example");
+  console.log("PASS: supported sites, Jira link, drag, docking, popup, SN, visibility, persistence, restore and source window");
 } finally {
   await context.close();
 }

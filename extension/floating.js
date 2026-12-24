@@ -120,7 +120,7 @@
   }
   ball.onclick = event => {
     if (!event.isTrusted || (event.detail && drag?.moved)) return;
-    send("ball-open", { ...anchor(event), target: tuyaSite ? "tuya" : null });
+    send("ball-open", { ...anchor(event), target: tuyaSite ? "tuya" : "jira" });
   };
   function render(state) {
     if (!state?.enabled || dismissed) return host.remove();
@@ -130,8 +130,9 @@
     dock();
   }
   window.addEventListener("resize", dock);
+  const refresh = () => send("ball-init").then(render);
   chrome.runtime.onMessage.addListener(message => {
-    if (message.type === "ball-state") render(message);
+    if (message.type === "ball-refresh") refresh();
   });
-  send("ball-init").then(render);
+  refresh();
 })();

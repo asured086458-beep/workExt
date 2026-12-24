@@ -1,33 +1,30 @@
 import { recordSubmission } from "./choices.js";
+import { isTuyaUrl } from "./tuya.js";
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
 
-async function ballState() {
-  const { ballEnabled = true, ballPosition } = await chrome.storage.local.get(["ballEnabled", "ballPosition"]);
-  return { enabled: ballEnabled, side: ballPosition?.side || "left", ratio: ballPosition?.ratio ?? 0.72 };
+// Decide here which pages get the ball, so the Jira address never reaches other sites' tabs.
+async function ballState(pageUrl) {
+  const { ballEnabled = true, ballPosition, connection } =
+    await chrome.storage.local.get(["ballEnabled", "ballPosition", "connection"]);
+  const supported = isTuyaUrl(pageUrl) || (!!connection?.jira && (pageUrl + "/").startsWith(connection.jira + "/"));
+  return { enabled: ballEnabled && supported, side: ballPosition?.side || "left", ratio: ballPosition?.ratio ?? 0.72 };
 }
 
 chrome.storage.local.onChanged.addListener(async changes => {
-  if (!changes.ballEnabled && !changes.ballPosition) return;
-  const state = await ballState();
+  if (!changes.ballEnabled && !changes.ballPosition && !changes.connection) return;
   for (const tab of await chrome.tabs.query({})) {
-    chrome.tabs.sendMessage(tab.id, { type: "ball-state", ...state }).catch(() => {});
+    chrome.tabs.sendMessage(tab.id, { type: "ball-refresh" }).catch(() => {});
   }
 });
 
 // A click immediately after dropping the ball must wait for the position update.
 const pendingWindows = new Map();
-function openAssistant(windowId, { type, side, x, y, bounds, target }, pageUrl) {
+function openAssistant(windowId, { type, side, x, y, bounds, target }) {
   const previous = pendingWindows.get(windowId) || Promise.resolve();
   const task = previous.catch(() => {}).then(async () => {
     const moving = type === "ball-position";
-    if (!moving && !target) {
-      const page = new URL(pageUrl);
-      const { connection } = await chrome.storage.local.get("connection");
-      if ((connection?.jira && page.origin === new URL(connection.jira).origin) ||
-          /(^|\.)jira\./.test(page.hostname) || page.hostname.endsWith(".atlassian.net")) target = "jira";
-    }
     const base = chrome.runtime.getURL("panel.html?sourceWindow=" + windowId);
     const url = target ? base + "&target=" + encodeURIComponent(target) : base;
     const existing = (await chrome.runtime.getContexts({})).find(context =>
@@ -65,14 +62,14 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!sender.tab || sender.frameId !== 0) return;
   let task;
   switch (message?.type) {
-    case "ball-init": task = ballState(); break;
+    case "ball-init": task = ballState(sender.url); break;
     case "ball-position":
       task = Promise.all([
         chrome.storage.local.set({ ballPosition: { side: message.side, ratio: message.ratio } }),
         openAssistant(sender.tab.windowId, message)
       ]).then(() => true);
       break;
-    case "ball-open": task = openAssistant(sender.tab.windowId, message, sender.url); break;
+    case "ball-open": task = openAssistant(sender.tab.windowId, message); break;
     default: return;
   }
   task.then(result => respond(result ?? true), error => {

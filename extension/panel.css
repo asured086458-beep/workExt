@@ -265,7 +265,8 @@ main:has(> #tuyaView:not([hidden])) { scroll-padding-top: 54px }
 /* Jira */
 #jiraWelcome .primary { margin-top: 14px }
 #empty { text-align: center; margin: 16vh auto 0; max-width: 280px }
-#empty svg { width: 76px; margin-bottom: 12px }
+#empty > svg { width: 76px; margin-bottom: 12px }
+#openJira { margin-top: 16px }
 #empty .disc { fill: var(--accent-soft) }
 #empty .sheet { fill: var(--surface); stroke: var(--accent-text) }
 #empty .lens { fill: var(--accent-soft) }
